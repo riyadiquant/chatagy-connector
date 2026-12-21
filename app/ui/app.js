@@ -557,11 +557,12 @@
     $("btn-open-data").addEventListener("click", () => api()?.open_data_folder());
     $("btn-toggle-stack").addEventListener("click", handleToggleStack);
     $("btn-home-gemini").addEventListener("click", async () => {
-      showToast("Membuka jendela Gemini (Koordinator + Worker)...", "info");
-      const res = await api()?.swarm_open_browser(true);
+      const mode = state?.config?.swarm_dispatch_mode || "reuse_window";
+      showToast(mode === "auto_delay" ? "Membuka jendela Gemini (CDP)..." : "Membuka tab Gemini di browser utama...", "info");
+      const res = await api()?.swarm_open_browser(false);
       if (res?.state) renderState(res.state);
-      if (res?.ok) showToast(res.already_running ? "Jendela Gemini ChatAGY sudah aktif." : "Jendela Gemini siap dipakai untuk tab Koordinator & Worker.", "ok");
-      else showToast(res?.error || "Gagal membuka jendela Gemini.", "err");
+      if (res?.ok) showToast(mode === "auto_delay" ? "Tab Gemini siap di jendela ChatAGY." : "Tab Gemini dibuka di browser utama yang sedang kamu pakai.", "ok");
+      else showToast(res?.error || "Gagal membuka Gemini.", "err");
     });
     $("btn-home-folder").addEventListener("click", handlePickFolder);
     $("btn-set-folder").addEventListener("click", handlePickFolder);

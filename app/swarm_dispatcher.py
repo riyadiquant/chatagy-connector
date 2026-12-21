@@ -430,7 +430,7 @@ class SwarmDispatcher:
 
     def open_worker_browser(self, open_url: str = "", prefer_cdp: bool = False) -> dict[str, Any]:
         cfg = settings.load_config()
-        use_cdp = prefer_cdp or cfg.swarm_dispatch_mode == "auto_delay" or cfg.swarm_auto_approve
+        use_cdp = prefer_cdp or cfg.swarm_dispatch_mode == "auto_delay"
         if not use_cdp and cfg.swarm_dispatch_mode == "reuse_window":
             found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port, exclude_ids=self._worker_target_ids)
             target_url, target_label, _ = self._resolve_target_url(cfg, coord_tab=gem_tab)
@@ -448,22 +448,19 @@ class SwarmDispatcher:
         url_to_open = open_url or target_url
         port = cfg.swarm_cdp_port
         if self._browser_cdp_alive(port):
-            if prefer_cdp:
-                try:
-                    tab = self._open_new_tab(port, url_to_open)
-                    ws_url = str(tab.get("webSocketDebuggerUrl") or "")
-                    if ws_url:
-                        cdp = _LoopbackCDP(ws_url, timeout=4.0)
-                        try:
-                            cdp.call("Page.bringToFront", timeout=4.0)
-                        finally:
-                            cdp.close()
-                except Exception:
-                    pass
-                self._emit("info", f"Tab Gemini baru dibuka dan dibawa ke depan (CDP port {port}).")
-                return {"ok": True, "already_running": True, "opened_tab": True, "cdp_port": port, "target_url": url_to_open}
-            self._emit("info", f"Browser worker CDP sudah aktif di port {port}.")
-            return {"ok": True, "already_running": True, "cdp_port": port, "target_url": url_to_open}
+            try:
+                tab = self._open_new_tab(port, url_to_open)
+                ws_url = str(tab.get("webSocketDebuggerUrl") or "")
+                if ws_url:
+                    cdp = _LoopbackCDP(ws_url, timeout=4.0)
+                    try:
+                        cdp.call("Page.bringToFront", timeout=4.0)
+                    finally:
+                        cdp.close()
+            except Exception:
+                pass
+            self._emit("info", f"Tab Gemini baru dibuka dan dibawa ke depan (CDP port {port}).")
+            return {"ok": True, "already_running": True, "opened_tab": True, "cdp_port": port, "target_url": url_to_open}
         exe = find_chromium_browser()
         if not exe:
             return {"ok": False, "error": "Chrome atau Microsoft Edge tidak ditemukan di komputer ini."}
