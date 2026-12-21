@@ -63,7 +63,7 @@ flowchart LR
 ### 2. Atur dan Kunci Domain Permanen
 1. Buka tab **Status & Domain**.
 2. Pilih **Jalur Domain HTTPS Permanen**:
-   - **Tailscale Funnel:** isi **Custom Subdomain Tailscale** (contoh: `chatagy`), lalu klik **Terapkan & Kunci**. Bila Tailscale meminta persetujuan Funnel pertama kali, klik tombol **Setujui Funnel di Browser**.
+   - **Tailscale Funnel:** isi **Custom Subdomain Tailscale** (kosong secara default, isi sesuai pilihan Anda), lalu klik **Terapkan & Kunci**. Bila Tailscale meminta persetujuan Funnel pertama kali, klik tombol **Setujui Funnel di Browser**.
    - **Cloudflare Named Tunnel:** arahkan Public Hostname tunnel Cloudflare Zero Trust ke `http://127.0.0.1:8792` (sesuaikan jika port diubah di **Pengaturan**), tempel domain dan token tunnel, lalu klik **Simpan Domain Cloudflare**.
    - **URL HTTPS Permanen Kustom:** masukkan URL publik reverse proxy atau VPS, lalu klik **Simpan Domain**.
 3. Klik **Nyalakan Server MCP**. Domain aktif otomatis tersimpan dan terkunci di `data\domain.lock.json`.

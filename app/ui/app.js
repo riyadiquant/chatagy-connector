@@ -84,7 +84,7 @@
     const lock = state?.domain_lock;
     const raw = ($("dom-subdomain").value || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
     const tailnet = (lock && lock.tailnet) || ts.tailnet || "tailnet.ts.net";
-    const sub = raw || (lock && lock.subdomain) || ts.subdomain || "nama-subdomain";
+    const sub = raw || (lock && lock.subdomain) || "nama-subdomain";
     $("dom-preview-url").textContent = `https://${sub}.${tailnet}/mcp`;
   }
 
@@ -175,7 +175,7 @@
     }
 
     if (document.activeElement !== $("dom-subdomain")) {
-      $("dom-subdomain").value = (isLocked && lock.subdomain) || cfg.desired_subdomain || ts.subdomain || "";
+      $("dom-subdomain").value = (isLocked && lock.subdomain) || cfg.desired_subdomain || "";
     }
     $("dom-subdomain").readOnly = isLocked;
     $("btn-apply-subdomain").hidden = isLocked;

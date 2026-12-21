@@ -169,6 +169,9 @@ class TestMCPHubPortable(unittest.TestCase):
         js = (ui / "app.js").read_text(encoding="utf-8")
         for text in (html, css, js):
             self.assertNotIn("—", text)
+        self.assertEqual(settings.AppConfig().desired_subdomain, "")
+        self.assertNotIn("atau kmj", html.lower())
+        self.assertNotIn("|| ts.subdomain", js)
         html_ids = set(re.findall(r'id="([^"]+)"', html))
         js_ids = set(re.findall(r'\$\("([^"]+)"\)', js))
         self.assertEqual(js_ids - html_ids, set())
