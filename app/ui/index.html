@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatAGY Connector</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navigasi utama">
+      <div class="brand">
+        <img src="app_icon.png" alt="" class="brand-icon-img" width="34" height="34">
+        <div class="brand-text">
+          <span class="brand-name">ChatAGY Connector</span>
+          <span class="brand-sub" id="app-version">Portable</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" role="tablist" aria-orientation="vertical">
+        <button type="button" class="nav-btn active" role="tab" aria-selected="true" data-view="home">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="13" y="3" width="8" height="5" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="13" y="10" width="8" height="11" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="3" y="13" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Status &amp; Domain</span>
+        </button>
+
+        <button type="button" class="nav-btn" role="tab" aria-selected="false" data-view="connect">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07L13 19.07" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Hubungkan Klien</span>
+        </button>
+
+        <button type="button" class="nav-btn" role="tab" aria-selected="false" data-view="logs">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 4H18V20H6V4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M9 8.5H15M9 12H15M9 15.5H12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Aktivitas &amp; Log</span>
+        </button>
+
+        <button type="button" class="nav-btn" role="tab" aria-selected="false" data-view="settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 3V5.5M12 18.5V21M3 12H5.5M18.5 12H21M5.6 5.6L7.4 7.4M16.6 16.6L18.4 18.4M18.4 5.6L16.6 7.4M7.4 16.6L5.6 18.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Pengaturan</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" class="theme-toggle" id="btn-theme" aria-label="Ganti tema terang atau gelap">
+          <span id="theme-label">Tema: Terang</span>
+        </button>
+        <button type="button" class="link-quiet" id="btn-open-data">Buka Folder Data</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+
+      <!-- VIEW: HOME (Status + Domain & Subdomain Lock + Connector Credentials) -->
+      <section class="view active" id="view-home" aria-labelledby="heading-home">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-home">Status &amp; Domain Permanen</h1>
+            <p class="subtitle">Kunci subdomain &amp; domain HTTPS sekali saja agar konektor MCP tidak pernah perlu disambungkan ulang.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-toggle-stack">Nyalakan Server MCP</button>
+        </header>
+
+        <!-- Domain mismatch alert (shown only if live URL drifted from locked domain) -->
+        <div class="notice notice-err" id="mismatch-banner" hidden>
+          <p id="mismatch-text">Domain berubah dari alamat yang terkunci.</p>
+          <div class="inline-actions space-top-sm">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-restore-sub">Pulihkan Subdomain Terkunci</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-mismatch-unlock">Buka Kunci &amp; Ganti Domain</button>
+          </div>
+        </div>
+
+        <!-- Primary status strip -->
+        <div class="control-banner">
+          <div class="banner-info">
+            <div class="banner-title-row">
+              <span class="state-chip chip-idle" id="overall-chip">Berhenti</span>
+              <span class="state-chip chip-idle" id="lock-status-chip">Belum Terkunci</span>
+            </div>
+            <p class="banner-desc" id="overall-desc">Nyalakan server MCP untuk mengaktifkan endpoint HTTPS permanen.</p>
+          </div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary" id="btn-ts-approve" hidden>Setujui Funnel di Browser</button>
+            <button type="button" class="btn btn-secondary" id="btn-home-folder">Pilih Workspace</button>
+          </div>
+        </div>
+
+        <!-- Domain & Custom Subdomain Lock panel -->
+        <section class="panel" aria-labelledby="heading-domain-lock">
+          <div class="panel-head">
+            <h2 id="heading-domain-lock">Kunci Subdomain &amp; Domain</h2>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-lock-domain">Kunci Domain Sekarang</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-unlock-domain" hidden>Buka Kunci Domain</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field field-full">
+              <label for="dom-tunnel-mode">Jalur Domain HTTPS Permanen</label>
+              <select id="dom-tunnel-mode">
+                <option value="tailscale">Tailscale Funnel (Gratis &amp; Permanen, custom subdomain *.ts.net)</option>
+                <option value="cloudflare_token">Cloudflare Named Tunnel (Gratis &amp; Permanen, domain sendiri)</option>
+                <option value="custom">URL HTTPS Permanen Kustom (VPS / reverse proxy)</option>
+              </select>
+            </div>
+
+            <!-- Tailscale custom subdomain box -->
+            <div class="field field-full subpanel" id="box-tailscale">
+              <p class="helper-text" id="ts-info-text">Memeriksa Tailscale...</p>
+              <div class="inline-actions" id="ts-install-row" hidden>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-install-ts">Pasang Tailscale Gratis</button>
+              </div>
+              <div id="ts-subdomain-controls">
+                <label for="dom-subdomain">Custom Subdomain Tailscale</label>
+                <div class="input-group">
+                  <input id="dom-subdomain" type="text" class="mono" maxlength="40" placeholder="contoh: chatagy atau kmj">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-apply-subdomain">Terapkan &amp; Kunci</button>
+                </div>
+                <p class="helper-text">Pratinjau alamat permanen: <strong class="mono" id="dom-preview-url">-</strong></p>
+              </div>
+            </div>
+
+            <!-- Cloudflare Named Tunnel box -->
+            <div class="field field-full subpanel" id="box-cloudflare" hidden>
+              <p class="helper-text">Arahkan Public Hostname tunnel Cloudflare Zero Trust ke <span class="mono">http://127.0.0.1:8791</span>, lalu simpan domain dan token di bawah.</p>
+              <div class="field-pair">
+                <div class="field">
+                  <label for="dom-cf-url">Domain Permanen Cloudflare</label>
+                  <input id="dom-cf-url" type="url" class="mono" placeholder="https://mcp.domainkamu.com">
+                </div>
+                <div class="field">
+                  <label for="dom-cf-token">Cloudflare Tunnel Token</label>
+                  <input id="dom-cf-token" type="password" class="mono" placeholder="Tempel token tunnel">
+                </div>
+              </div>
+              <div class="inline-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-save-cf">Simpan Domain Cloudflare</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-dl-cf" hidden>Unduh cloudflared.exe</button>
+              </div>
+            </div>
+
+            <!-- Custom HTTPS box -->
+            <div class="field field-full subpanel" id="box-custom" hidden>
+              <label for="dom-custom-url">URL HTTPS Permanen</label>
+              <div class="input-group">
+                <input id="dom-custom-url" type="url" class="mono" placeholder="https://mcp.domainkamu.com">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-save-custom">Simpan Domain</button>
+              </div>
+            </div>
+          </div>
+
+          <p class="helper-text space-top-sm" id="lock-meta-text">Saat layanan pertama kali berhasil menyala, domain otomatis dikunci di data\domain.lock.json.</p>
+        </section>
+
+        <!-- Connector credentials -->
+        <section class="panel" aria-labelledby="heading-creds">
+          <div class="panel-head">
+            <h2 id="heading-creds">Alamat Konektor MCP &amp; Passphrase</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-open-gemini-conn">Buka Connectors Gemini</button>
+          </div>
+          <div class="field-pair">
+            <div class="copy-field">
+              <label for="home-mcp-url">MCP Server URL (Permanen)</label>
+              <div class="input-group">
+                <input id="home-mcp-url" type="text" class="mono" readonly placeholder="Aktifkan atau kunci domain terlebih dahulu">
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-target="home-mcp-url">Salin</button>
+              </div>
+            </div>
+            <div class="copy-field">
+              <label for="home-passphrase">Passphrase Otorisasi</label>
+              <div class="input-group">
+                <input id="home-passphrase" type="password" class="mono" readonly>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-pw">Lihat</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-target="home-passphrase">Salin</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Compact component status -->
+        <div class="status-list" role="region" aria-label="Status komponen">
+          <div class="status-row">
+            <div class="status-meta">
+              <div class="status-name">Server MCP Lokal</div>
+              <div class="status-detail mono" id="st-server-detail">Port 8791</div>
+            </div>
+            <span class="state-chip chip-idle" id="st-server-chip">Mati</span>
+          </div>
+          <div class="status-row">
+            <div class="status-meta">
+              <div class="status-name">Folder Workspace</div>
+              <div class="status-detail mono" id="st-ws-detail">-</div>
+            </div>
+            <span class="state-chip chip-ok" id="st-mode-chip">Sandbox</span>
+          </div>
+          <div class="status-row">
+            <div class="status-meta">
+              <div class="status-name">Token OAuth Tersimpan</div>
+              <div class="status-detail" id="st-oauth-detail">Belum ada klien terotorisasi</div>
+            </div>
+            <span class="state-chip chip-idle" id="st-oauth-chip">Menunggu</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: CONNECT CLIENT GUIDE -->
+      <section class="view" id="view-connect" aria-labelledby="heading-connect">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-connect">Hubungkan Klien MCP</h1>
+            <p class="subtitle">Cukup sambungkan sekali menggunakan domain permanen yang sudah dikunci.</p>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div class="field-pair">
+            <div class="copy-field">
+              <label for="conn-mcp-url">MCP Server URL</label>
+              <div class="input-group">
+                <input id="conn-mcp-url" type="text" class="mono" readonly>
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-target="conn-mcp-url">Salin</button>
+              </div>
+            </div>
+            <div class="copy-field">
+              <label for="conn-passphrase">Passphrase</label>
+              <div class="input-group">
+                <input id="conn-passphrase" type="text" class="mono" readonly>
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-target="conn-passphrase">Salin</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Langkah di Gemini Web App</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-guide-open-gemini">Buka Halaman Connectors</button>
+          </div>
+          <ol class="guide-list">
+            <li>Pastikan server MCP di menu <strong>Status &amp; Domain</strong> berstatus <strong>Aktif</strong> dan <strong>Terkunci</strong>.</li>
+            <li>Buka <strong>gemini.google.com/customize/connectors</strong> lalu klik ikon <strong>+</strong> (Create custom app).</li>
+            <li>Tempel <strong>MCP Server URL</strong> permanen di atas &rarr; klik <strong>Next</strong> &rarr; centang persetujuan &rarr; klik <strong>Connect</strong>.</li>
+            <li>Pada halaman Google, klik <strong>Agree and continue</strong>.</li>
+            <li>Masukkan <strong>Passphrase</strong> di atas pada halaman <em>Otorisasi ChatAGY Connector</em> &rarr; klik <strong>Setujui Akses</strong>.</li>
+            <li>Beri nama konektor sesuai keinginan (contoh <strong class="mono" id="guide-conn-name">chatagy</strong>) &rarr; klik <strong>Connect</strong>.</li>
+            <li>Di setiap chat Gemini, cukup panggil konektor dengan <strong class="mono" id="guide-conn-mention">@chatagy</strong>.</li>
+          </ol>
+          <p class="helper-text">Token OAuth berlaku 30 hari (access) dan 1 tahun (refresh) serta disimpan permanen di folder <span class="mono">data\server\oauth.json</span>.</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>MCP Tools yang Tersedia</h2>
+            <span class="drawer-count mono" id="tools-count">9</span>
+          </div>
+          <div class="tools-grid" id="tools-grid"></div>
+        </section>
+      </section>
+
+      <!-- VIEW: LOGS & ACTIVITY -->
+      <section class="view view-logs" id="view-logs" aria-labelledby="heading-logs">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-logs">Aktivitas &amp; Log</h1>
+            <p class="subtitle">Catatan real-time panggilan tool MCP dan permintaan HTTP dari klien.</p>
+          </div>
+          <div class="header-actions">
+            <select id="log-filter" aria-label="Filter level log">
+              <option value="all">Semua Level</option>
+              <option value="info">Info</option>
+              <option value="tool">Tool Calls</option>
+              <option value="warn">Peringatan</option>
+              <option value="error">Error</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="btn-clear-logs">Bersihkan</button>
+          </div>
+        </header>
+
+        <section class="panel" aria-labelledby="heading-recent-tools">
+          <div class="panel-head">
+            <h2 id="heading-recent-tools">Riwayat Tool Terbaru</h2>
+          </div>
+          <div class="activity-list" id="activity-list">
+            <div class="empty-state"><p>Belum ada panggilan tool MCP.</p></div>
+          </div>
+        </section>
+
+        <div class="log-container mono" id="log-container" role="log" aria-live="off">
+          <div class="empty-state"><p>Belum ada catatan log.</p></div>
+        </div>
+      </section>
+
+      <!-- VIEW: SETTINGS -->
+      <section class="view" id="view-settings" aria-labelledby="heading-settings">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-settings">Pengaturan</h1>
+            <p class="subtitle">Seluruh data portable tersimpan di <span class="mono" id="set-data-dir">data\</span> di sebelah executable.</p>
+          </div>
+        </header>
+
+        <form class="settings-form" id="settings-form">
+          <fieldset class="panel">
+            <legend>Akses Sandbox &amp; Workspace</legend>
+            <div class="form-grid">
+              <div class="field">
+                <label for="set-access-mode">Mode Akses</label>
+                <select id="set-access-mode">
+                  <option value="sandbox">Sandbox Workspace (terbatas satu folder)</option>
+                  <option value="full">Full PC (akses penuh seperti user Windows)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="set-workspace">Folder Workspace</label>
+                <div class="input-group">
+                  <input id="set-workspace" type="text" class="mono">
+                  <button type="button" class="btn btn-secondary" id="btn-set-folder">Pilih</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="set-port">Port Server MCP Lokal</label>
+                <input id="set-port" type="number" min="1024" max="65535">
+              </div>
+              <div class="field">
+                <label for="set-connector-name">Nama Pengingat Konektor</label>
+                <input id="set-connector-name" type="text" maxlength="60" placeholder="chatagy">
+              </div>
+            </div>
+            <div class="checks-row space-top">
+              <label class="check-inline">
+                <input type="checkbox" id="set-autostart">
+                <span>Nyalakan server MCP otomatis saat aplikasi dibuka</span>
+              </label>
+              <label class="check-inline">
+                <input type="checkbox" id="set-tray">
+                <span>Minimalkan ke System Tray saat ditutup</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="panel">
+            <legend>Keamanan &amp; Token OAuth</legend>
+            <p class="helper-text">Gunakan tombol ini hanya jika ingin mereset passphrase atau memutus semua klien yang terhubung.</p>
+            <div class="inline-actions space-top">
+              <button type="button" class="btn btn-danger-outline" id="btn-reset-pw">Ganti Passphrase</button>
+              <button type="button" class="btn btn-danger-outline" id="btn-revoke-oauth">Cabut Semua Token OAuth</button>
+            </div>
+          </fieldset>
+
+          <div class="settings-footer">
+            <span></span>
+            <button type="submit" class="btn btn-primary" id="btn-save-settings">Simpan Pengaturan</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Confirm modal (shared for Unlock Domain / Reset Passphrase / Revoke OAuth) -->
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title">Konfirmasi</h2>
+      <p id="modal-desc">Lanjutkan tindakan ini?</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-modal-cancel">Batal</button>
+        <button type="button" class="btn btn-primary" id="btn-modal-confirm">Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
