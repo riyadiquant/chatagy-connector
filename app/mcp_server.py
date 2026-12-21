@@ -548,6 +548,7 @@ class PortableMCPServer:
             return wrapper
 
         READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+        SWARM_STATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
         WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
         EXEC = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=self.cfg.allow_network)
 
@@ -725,7 +726,7 @@ class PortableMCPServer:
             state = "running" if job.running else f"exited ({proc.returncode})"
             return f"job {name}: {state}\n--- first output ---\n{job.output()}"
 
-        @mcp.tool(annotations=WRITE)
+        @mcp.tool(annotations=SWARM_STATE)
         @safe
         def stop_background(name: str) -> str:
             """Stop a background process started with start_background."""
@@ -751,7 +752,7 @@ class PortableMCPServer:
                 lines.append(f"- {j.name} [{st}] cwd={self._shown(j.cwd)} cmd={j.cmd[:80]}")
             return "\n".join(lines)
 
-        @mcp.tool(annotations=WRITE)
+        @mcp.tool(annotations=SWARM_STATE)
         @safe
         def swarm_dispatch(goal: str, tasks_json: str, delay_seconds: int = 0, account_hint: str = "") -> str:
             """Create a swarm run and queue tasks for sequential staggered delivery (one by one with delay).
@@ -785,7 +786,7 @@ class PortableMCPServer:
             lines.append("Gunakan swarm_status untuk memantau progres dan membaca ringkasan hasil tiap worker.")
             return "\n".join(lines)
 
-        @mcp.tool(annotations=WRITE)
+        @mcp.tool(annotations=SWARM_STATE)
         @safe
         def swarm_claim(task_id: str = "", worker_id: str = "worker", run_id: str = "") -> str:
             """Claim a specific swarm task or the next unlocked task from the shared Swarm Board."""
@@ -800,7 +801,7 @@ class PortableMCPServer:
                 f"Instruksi:\n{t.get('prompt', '')}"
             )
 
-        @mcp.tool(annotations=WRITE)
+        @mcp.tool(annotations=SWARM_STATE)
         @safe
         def swarm_complete(task_id: str, summary: str, worker_id: str = "worker", ok: bool = True) -> str:
             """Mark a swarm task done or failed, release its file locks, and post the summary to the board."""
@@ -816,7 +817,7 @@ class PortableMCPServer:
             r = res.get("run") or {}
             return f"Task {t['id']} ditandai {t['status']}. Status swarm {r.get('id', '')}: {r.get('status', '')}."
 
-        @mcp.tool(annotations=WRITE)
+        @mcp.tool(annotations=SWARM_STATE)
         @safe
         def swarm_post(message: str, sender: str = "coordinator", run_id: str = "") -> str:
             """Post a coordination message to the shared Swarm Board."""

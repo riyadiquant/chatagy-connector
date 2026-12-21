@@ -172,6 +172,7 @@ class TestMCPHubPortable(unittest.TestCase):
         self.assertEqual(settings.AppConfig().desired_subdomain, "")
         self.assertEqual(settings.AppConfig().swarm_dispatch_mode, "reuse_window")
         self.assertEqual(settings.AppConfig().swarm_account_hint, "")
+        self.assertFalse(settings.AppConfig().swarm_auto_approve)
         self.assertNotIn("atau kmj", html.lower())
         self.assertNotIn("|| ts.subdomain", js)
         html_ids = set(re.findall(r'id="([^"]+)"', html))
@@ -241,6 +242,30 @@ class TestMCPHubPortable(unittest.TestCase):
             self.assertEqual(label, "/u/2")
         finally:
             disp.shutdown()
+
+    def test_auto_approve_js_safety_and_swarm_annotations(self):
+        store = SwarmStore()
+        disp = SwarmDispatcher(store)
+        try:
+            js = disp._build_auto_approve_js("ChatAGY")
+            self.assertIn("https://gemini.google.com/", js)
+            self.assertIn("selalu izinkan", js)
+            self.assertIn("always allow", js)
+            self.assertIn("recaptcha", js)
+            self.assertIn("chatagy", js)
+            self.assertIn("swarm_dispatch", js)
+        finally:
+            disp.shutdown()
+
+        ws = Path(os.environ["AGY_PORTABLE_DATA"]) / "ws2"
+        ws.mkdir(parents=True, exist_ok=True)
+        cfg = settings.AppConfig(access_mode="sandbox", workspace=str(ws), port=18892).sanitized()
+        srv = mcp_server.PortableMCPServer(cfg, public_url="http://127.0.0.1:18892")
+        tools = srv.mcp._tool_manager._tools
+        for tname in ("swarm_dispatch", "swarm_claim", "swarm_complete", "swarm_post", "stop_background"):
+            self.assertFalse(tools[tname].annotations.destructive_hint, f"{tname} should not be destructive")
+        for tname in ("write_file", "edit_file", "run_command"):
+            self.assertTrue(tools[tname].annotations.destructive_hint, f"{tname} must stay destructive")
 
 
 if __name__ == "__main__":

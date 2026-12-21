@@ -157,6 +157,7 @@ class AppConfig:
     swarm_max_workers: int = 3
     swarm_cdp_port: int = 9225
     swarm_account_hint: str = ""
+    swarm_auto_approve: bool = False
     extra_hidden: list[str] = field(default_factory=list)
 
     def sanitized(self) -> "AppConfig":
@@ -174,6 +175,7 @@ class AppConfig:
         self.swarm_max_workers = max(1, min(6, int(self.swarm_max_workers or 3)))
         self.swarm_cdp_port = max(1024, min(65535, int(self.swarm_cdp_port or 9225)))
         self.swarm_account_hint = (self.swarm_account_hint or "").strip()[:200]
+        self.swarm_auto_approve = bool(self.swarm_auto_approve)
         self.desired_subdomain = normalize_subdomain(self.desired_subdomain) if self.desired_subdomain else ""
         self.connector_name = " ".join((self.connector_name or "chatagy").strip().lstrip("@").split())[:60] or "chatagy"
         self.custom_public_url = (self.custom_public_url or "").strip().rstrip("/")

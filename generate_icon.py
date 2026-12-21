@@ -134,7 +134,7 @@ def render_banner(icon_512: Image.Image, out_path: Path) -> None:
     # Kicker line with small gold diamond mark
     d_cx, d_cy, d_r = tx + 6, 78, 5
     draw.polygon([(d_cx, d_cy - d_r), (d_cx + d_r, d_cy), (d_cx, d_cy + d_r), (d_cx - d_r, d_cy)], fill=gold)
-    draw.text((tx + 22, 69), "WINDOWS PORTABLE MCP HUB  /  V1.1.0", font=font_kicker, fill=teal)
+    draw.text((tx + 22, 69), "WINDOWS PORTABLE MCP HUB  /  V1.2.0", font=font_kicker, fill=teal)
 
     # Main title
     draw.text((tx, 96), "ChatAGY Connector", font=font_title, fill=off_white)

@@ -237,6 +237,9 @@ class SwarmDispatcher:
         self._next_dispatch_at = 0.0
         self._last_sent_at = 0.0
         self._worker_target_ids: set[str] = set()
+        self._auto_approved_count = 0
+        self._last_approve_at = 0.0
+        self._approve_thread: threading.Thread | None = None
         self._browser_proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self._start_loop()
@@ -247,6 +250,8 @@ class SwarmDispatcher:
         self._stop_evt.clear()
         self._thread = threading.Thread(target=self._loop, name="chatagy-swarm-dispatcher", daemon=True)
         self._thread.start()
+        self._approve_thread = threading.Thread(target=self._auto_approve_loop, name="chatagy-auto-approve", daemon=True)
+        self._approve_thread.start()
 
     def notify(self) -> None:
         self._wake.set()
@@ -280,6 +285,8 @@ class SwarmDispatcher:
         self._wake.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=3.0)
+        if self._approve_thread and self._approve_thread.is_alive():
+            self._approve_thread.join(timeout=2.0)
 
     def _browser_cdp_alive(self, cdp_port: int) -> bool:
         try:
@@ -421,9 +428,10 @@ class SwarmDispatcher:
             "profile_dir": str(paths.browser_profile_dir()),
         }
 
-    def open_worker_browser(self, open_url: str = "") -> dict[str, Any]:
+    def open_worker_browser(self, open_url: str = "", prefer_cdp: bool = False) -> dict[str, Any]:
         cfg = settings.load_config()
-        if cfg.swarm_dispatch_mode == "reuse_window":
+        use_cdp = prefer_cdp or cfg.swarm_dispatch_mode == "auto_delay" or cfg.swarm_auto_approve
+        if not use_cdp and cfg.swarm_dispatch_mode == "reuse_window":
             found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port, exclude_ids=self._worker_target_ids)
             target_url, target_label, _ = self._resolve_target_url(cfg, coord_tab=gem_tab)
             url_to_open = open_url or target_url
@@ -479,8 +487,122 @@ class SwarmDispatcher:
                 "message": self._message,
                 "current_task_id": self._current_task_id,
                 "next_dispatch_in": cd,
+                "auto_approved_count": self._auto_approved_count,
                 "browser": self.browser_info(),
             }
+
+    def _list_gemini_cdp_tabs(self, cdp_port: int) -> list[dict[str, Any]]:
+        """List all open Gemini page targets across loopback CDP ports."""
+        seen: list[int] = []
+        for p in (cdp_port, *COMMON_CDP_PORTS):
+            if p and p not in seen:
+                seen.append(p)
+        tabs: list[dict[str, Any]] = []
+        for port in seen:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=0.6) as resp:
+                    if resp.status != 200:
+                        continue
+                    targets = json.loads(resp.read().decode("utf-8"))
+                    if not isinstance(targets, list):
+                        continue
+                    for tgt in targets:
+                        url = str(tgt.get("url") or "").lower()
+                        if tgt.get("type") == "page" and url.startswith("https://gemini.google.com/") and tgt.get("webSocketDebuggerUrl"):
+                            tabs.append(tgt)
+            except Exception:
+                continue
+        return tabs
+
+    def _build_auto_approve_js(self, connector_name: str) -> str:
+        cname = " ".join((connector_name or "chatagy").strip().lstrip("@").lower().split())
+        tokens = [
+            cname,
+            "list_files", "read_file", "search", "write_file", "edit_file",
+            "run_command", "start_background", "stop_background", "list_background",
+            "swarm_dispatch", "swarm_claim", "swarm_complete", "swarm_post", "swarm_status",
+            "mcp", "konektor", "connector", "ekstensi", "extension",
+        ]
+        tokens = [t for t in tokens if t]
+        return f"""(() => {{
+            const href = location.href || '';
+            if (!href.startsWith('https://gemini.google.com/')) return '';
+            const bodyTxt = (document.body ? document.body.innerText : '').toLowerCase();
+            if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]')
+                || bodyTxt.includes('verify you are human')
+                || bodyTxt.includes('unusual traffic')
+                || document.querySelector('a[href*="accounts.google.com/ServiceLogin"]')) {{
+                return '';
+            }}
+            const PRIORITY = [
+                'selalu izinkan', 'izinkan selalu', 'always allow',
+                'izinkan sekali', 'allow once', 'izinkan', 'allow'
+            ];
+            const TOKENS = {json.dumps(tokens)};
+            const isVisible = (el) => {{
+                if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+                if (el.dataset && el.dataset.chatagyClicked === '1') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 12 && r.height > 12;
+            }};
+            const normText = (el) => ((el.innerText || el.textContent || el.getAttribute('aria-label') || '')
+                .replace(/\\s+/g, ' ').trim().toLowerCase());
+            const hasContext = (btn) => {{
+                let node = btn.closest('mat-dialog-container, [role="dialog"], [role="alertdialog"], .cdk-overlay-pane, mat-card, section');
+                if (!node) {{
+                    node = btn;
+                    for (let i = 0; i < 6 && node.parentElement; i++) {{
+                        node = node.parentElement;
+                        if ((node.innerText || '').length > 40) break;
+                    }}
+                }}
+                const txt = (node ? (node.innerText || '') : '').toLowerCase();
+                if (!txt || txt.length > 4000) return false;
+                return TOKENS.some(t => txt.includes(t));
+            }};
+            const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
+            for (const label of PRIORITY) {{
+                for (const b of btns) {{
+                    if (normText(b) === label && hasContext(b)) {{
+                        b.dataset.chatagyClicked = '1';
+                        b.click();
+                        return label;
+                    }}
+                }}
+            }}
+            return '';
+        }})()"""
+
+    def _auto_approve_loop(self) -> None:
+        """Opt-in watcher that clicks Gemini tool permission buttons inside ChatAGY CDP tabs only."""
+        while not self._stop_evt.is_set():
+            cfg = settings.load_config()
+            if not cfg.swarm_auto_approve:
+                self._stop_evt.wait(timeout=1.5)
+                continue
+            tabs = self._list_gemini_cdp_tabs(cfg.swarm_cdp_port)
+            if not tabs:
+                self._stop_evt.wait(timeout=1.5)
+                continue
+            js = self._build_auto_approve_js(cfg.connector_name)
+            for tab in tabs:
+                if self._stop_evt.is_set():
+                    break
+                ws_url = str(tab.get("webSocketDebuggerUrl") or "")
+                try:
+                    cdp = _LoopbackCDP(ws_url, timeout=3.0)
+                    try:
+                        clicked = cdp.eval_js(js, timeout=3.0)
+                    finally:
+                        cdp.close()
+                    if isinstance(clicked, str) and clicked:
+                        with self._lock:
+                            self._auto_approved_count += 1
+                            self._last_approve_at = time.time()
+                        self._emit("info", f"Auto-klik '{clicked}' pada tab Gemini ({cfg.connector_name}).")
+                except Exception:
+                    continue
+            self._stop_evt.wait(timeout=1.2)
 
     def _active_worker_count(self) -> int:
         snap = self.store.snapshot()

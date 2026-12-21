@@ -104,6 +104,7 @@
           </div>
           <div class="inline-actions">
             <button type="button" class="btn btn-primary" id="btn-ts-approve" hidden>Setujui Funnel di Browser</button>
+            <button type="button" class="btn btn-secondary" id="btn-home-gemini">Buka Gemini</button>
             <button type="button" class="btn btn-secondary" id="btn-home-folder">Pilih Workspace</button>
           </div>
         </div>
@@ -305,6 +306,7 @@
             <div class="banner-title-row">
               <span class="state-chip chip-idle" id="swarm-disp-chip">Siap</span>
               <span class="state-chip chip-idle" id="swarm-browser-chip">Browser Mati</span>
+              <span class="state-chip chip-ok" id="swarm-approve-chip" hidden>Auto-Izinkan Aktif</span>
             </div>
             <p class="banner-desc" id="swarm-disp-desc">Tidak ada antrean tugas. Kirim perintah swarm dari jendela Gemini Koordinator atau buat uji coba di bawah.</p>
           </div>
@@ -342,6 +344,13 @@
               <label for="swarm-account-hint">Akun Google / URL Tab Koordinator (Multi-Akun)</label>
               <input id="swarm-account-hint" type="text" class="mono" maxlength="200" placeholder="Kosong = deteksi otomatis via CDP. Atau isi: 0 / 1 / 2, URL tab Gemini Koordinator (/u/1/app), atau email Google.">
               <p class="helper-text">Target tab worker baru: <strong class="mono" id="swarm-account-preview">https://gemini.google.com/app</strong></p>
+            </div>
+            <div class="field field-full">
+              <label class="check-inline">
+                <input type="checkbox" id="swarm-auto-approve">
+                <span>Otomatis klik &ldquo;Selalu izinkan&rdquo; di Gemini (khusus jendela Chrome ChatAGY)</span>
+              </label>
+              <p class="helper-text" id="swarm-approve-note">Default mati. Jika dinyalakan, aplikasi otomatis mengklik tombol &ldquo;Selalu izinkan&rdquo; pada seluruh tab Gemini (Koordinator + Worker) di dalam jendela Chrome yang dibuka tombol Buka Gemini. Disarankan hanya aktif saat Mode Akses = Sandbox.</p>
             </div>
           </div>
           <p class="helper-text space-top-sm" id="swarm-browser-note">Default memakai jendela browser utama yang sudah login Gemini (tanpa login Google ulang). Jika port CDP aktif terdeteksi, prompt dikirim otomatis ke tab baru di jendela tersebut; jika tidak, tab baru dibuka di browser utama dan prompt otomatis disalin ke clipboard.</p>

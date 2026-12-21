@@ -42,7 +42,7 @@ flowchart LR
 - **OAuth 2.1 Persisten:** mendukung Dynamic Client Registration dengan perlindungan passphrase, Access Token 30 hari, Refresh Token 365 hari, serta pembatasan gagal login (maksimal 10 percobaan per 15 menit).
 - **Mode Akses Sandbox & Full PC:** membatasi path ke satu folder workspace dalam mode `sandbox`, atau memberikan akses seperti user Windows dengan proteksi folder sensitif pada mode `full`.
 - **Berjalan Mandiri & Ringan:** port default `8792` dengan single-instance mutex (`Local\ChatAGYConnectorMutex`), minimasi ke system tray, serta dua tema antarmuka (Terang dan Gelap).
-- **Swarm Worker Berjeda (Opsional):** koordinator di Gemini Web membagi tugas melalui `swarm_dispatch`, lalu aplikasi menyimpannya di `data\swarm\board.json` dengan *file lock* dan mengirimkannya satu per satu ke tab worker Gemini Web dengan jeda yang dapat diatur (`3` sampai `180` detik, default `12` detik) atau mode salin-tempel manual.
+- **Swarm Worker Berjeda (Opsional):** tombol **Buka Gemini** langsung tersedia di halaman utama **Status & Domain**. Koordinator di Gemini Web membagi tugas melalui `swarm_dispatch`, lalu aplikasi mengirimkannya satu per satu ke tab worker dengan jeda yang dapat diatur (`3` sampai `180` detik, default `12` detik), auto-switch akun Google mengikuti tab Koordinator, dan opsi centang **Otomatis klik "Selalu izinkan" di Gemini** (default mati) khusus jendela Chrome ChatAGY.
 - **Log Aktivitas Real-Time:** mencatat panggilan tool MCP dan permintaan HTTP di panel Aktivitas & Log maupun berkas `data\logs\app.log`.
 
 ## Perbandingan Jalur Domain Permanen
@@ -86,7 +86,8 @@ Swarm Worker memungkinkan satu jendela chat Gemini Web bertindak sebagai **koord
    - Kosongkan untuk deteksi otomatis melalui CDP (aplikasi membaca slot `/u/<N>/` dan email aktif dari tab Koordinator lalu memverifikasinya di tab worker baru).
    - Atau tempel URL tab Gemini Koordinator (misalnya `https://gemini.google.com/u/1/app`), ketik angka slot (`0`, `1`, `2`), atau email Google Anda agar setiap tab worker baru selalu dibuka dengan akun yang sama.
 3. Atur **Jeda Antar Worker** (default `12` detik, rentang `3` sampai `180` detik) dan **Maksimal Worker Aktif** (default `3`).
-4. Dari jendela Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan `swarm_dispatch`. Aplikasi memproses tugas satu per satu sambil menampilkan hitung mundur jeda, dan berhenti otomatis bila menemukan halaman login, akun tidak cocok, atau verifikasi manusia/CAPTCHA.
+4. Opsional: centang **Otomatis klik "Selalu izinkan" di Gemini** (default mati) di tab **Swarm Worker** agar aplikasi otomatis mengklik dialog izin tool `@chatagy` pada semua tab Gemini (Koordinator + Worker) di dalam jendela Chrome yang dibuka tombol **Buka Gemini** di halaman utama. Disarankan tetap memakai Mode Akses `sandbox`.
+5. Dari jendela Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan `swarm_dispatch`. Aplikasi memproses tugas satu per satu sambil menampilkan hitung mundur jeda, dan berhenti otomatis bila menemukan halaman login, akun tidak cocok, atau verifikasi manusia/CAPTCHA.
 4. Jika selector UI Gemini berubah, setiap kartu tugas menyediakan tombol **Salin Prompt** agar tetap bisa dijalankan secara manual tanpa mengganggu server MCP.
 
 ## Daftar MCP Tools (14 Tool)

@@ -287,7 +287,16 @@
       $("swarm-delay-sec").value = cfg.swarm_delay_sec || 12;
       $("swarm-max-workers").value = cfg.swarm_max_workers || 3;
       $("swarm-account-hint").value = cfg.swarm_account_hint || "";
+      $("swarm-auto-approve").checked = Boolean(cfg.swarm_auto_approve);
     }
+    const approveCnt = Number(disp.auto_approved_count || 0);
+    $("swarm-approve-chip").hidden = !cfg.swarm_auto_approve;
+    if (cfg.swarm_auto_approve) {
+      $("swarm-approve-chip").textContent = approveCnt > 0 ? `Auto-Izinkan Aktif (${approveCnt})` : "Auto-Izinkan Aktif";
+    }
+    $("swarm-approve-note").textContent = cfg.access_mode === "full"
+      ? "Perhatian: Mode Akses saat ini Full PC. Untuk keamanan, disarankan ubah ke Sandbox di menu Pengaturan sebelum menyalakan klik otomatis 'Selalu izinkan'."
+      : "Default mati. Jika dinyalakan, aplikasi otomatis mengklik tombol 'Selalu izinkan' pada seluruh tab Gemini (Koordinator + Worker) di dalam jendela Chrome yang dibuka tombol Buka Gemini.";
     updateSwarmAccountPreview(browser);
 
     if (cfg.swarm_dispatch_mode === "auto_delay") {
@@ -547,6 +556,13 @@
 
     $("btn-open-data").addEventListener("click", () => api()?.open_data_folder());
     $("btn-toggle-stack").addEventListener("click", handleToggleStack);
+    $("btn-home-gemini").addEventListener("click", async () => {
+      showToast("Membuka jendela Gemini (Koordinator + Worker)...", "info");
+      const res = await api()?.swarm_open_browser(true);
+      if (res?.state) renderState(res.state);
+      if (res?.ok) showToast(res.already_running ? "Jendela Gemini ChatAGY sudah aktif." : "Jendela Gemini siap dipakai untuk tab Koordinator & Worker.", "ok");
+      else showToast(res?.error || "Gagal membuka jendela Gemini.", "err");
+    });
     $("btn-home-folder").addEventListener("click", handlePickFolder);
     $("btn-set-folder").addEventListener("click", handlePickFolder);
 
@@ -655,6 +671,7 @@
 
     // Swarm controls
     $("swarm-config-form").addEventListener("input", () => { swarmCfgDirty = true; });
+    $("swarm-auto-approve").addEventListener("change", () => { swarmCfgDirty = true; });
     $("swarm-account-hint").addEventListener("input", () => updateSwarmAccountPreview());
     $("swarm-config-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -663,6 +680,7 @@
         swarm_delay_sec: parseInt($("swarm-delay-sec").value, 10) || 12,
         swarm_max_workers: parseInt($("swarm-max-workers").value, 10) || 3,
         swarm_account_hint: $("swarm-account-hint").value.trim(),
+        swarm_auto_approve: $("swarm-auto-approve").checked,
       });
       if (res?.ok) {
         swarmCfgDirty = false;

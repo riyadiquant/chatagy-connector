@@ -134,6 +134,7 @@ class AppController:
                 "swarm_max_workers": cfg.swarm_max_workers,
                 "swarm_cdp_port": cfg.swarm_cdp_port,
                 "swarm_account_hint": cfg.swarm_account_hint,
+                "swarm_auto_approve": cfg.swarm_auto_approve,
             },
             "server": {
                 "running": srv_running,
@@ -399,8 +400,8 @@ class AppController:
 
     # ------------------------------------------------------------------ swarm controls
 
-    def swarm_open_browser(self) -> dict[str, Any]:
-        res = self.swarm_dispatcher.open_worker_browser()
+    def swarm_open_browser(self, prefer_cdp: bool = False) -> dict[str, Any]:
+        res = self.swarm_dispatcher.open_worker_browser(prefer_cdp=bool(prefer_cdp))
         res["state"] = self.get_state()
         return res
 
