@@ -48,6 +48,7 @@ from mcp.types import ToolAnnotations
 
 from app import paths, winproc
 from app.settings import AppConfig
+from app.swarm_store import SwarmStore
 
 SCOPE = "workspace"
 ACCESS_TTL = 30 * 24 * 3600    # 30 days so connected clients stay authorized
@@ -296,6 +297,8 @@ class PortableMCPServer:
         on_activity: Callable[[dict[str, Any]], None] | None = None,
         on_answer: Callable[[str, str], None] | None = None,
         on_oauth_authorized: Callable[[], None] | None = None,
+        swarm_store: SwarmStore | None = None,
+        swarm_dispatcher: Any = None,
     ):
         self.cfg = cfg
         self.public_url = public_url.rstrip("/") if public_url else f"http://127.0.0.1:{cfg.port}"
@@ -310,6 +313,8 @@ class PortableMCPServer:
         self._on_activity = on_activity or (lambda rec: None)
         self._on_answer = on_answer or (lambda qid, text: None)
         self._on_oauth = on_oauth_authorized or (lambda: None)
+        self.swarm_store = swarm_store or SwarmStore()
+        self.swarm_dispatcher = swarm_dispatcher
         self._activity_lock = threading.Lock()
         self._failed_at: list[float] = []
         self._jobs: dict[str, _BackgroundJob] = {}
@@ -414,7 +419,9 @@ class PortableMCPServer:
         mcp = MCPServer(
             name="chatagy-connector",
             instructions=(
-                f"{mode_desc} Prefer edit_file for small changes and read a file before editing it."
+                f"{mode_desc} Prefer edit_file for small changes and read a file before editing it. "
+                "For multi-task delegation across Gemini Web workers, use swarm_dispatch (tasks are sent sequentially with a configured delay), "
+                "swarm_claim, swarm_complete, swarm_post, and swarm_status."
             ),
             auth_server_provider=self.provider,
             auth=AuthSettings(
@@ -743,6 +750,83 @@ class PortableMCPServer:
                 st = "running" if j.running else f"exited ({j.proc.returncode})"
                 lines.append(f"- {j.name} [{st}] cwd={self._shown(j.cwd)} cmd={j.cmd[:80]}")
             return "\n".join(lines)
+
+        @mcp.tool(annotations=WRITE)
+        @safe
+        def swarm_dispatch(goal: str, tasks_json: str, delay_seconds: int = 0) -> str:
+            """Create a swarm run and queue tasks for sequential staggered delivery (one by one with delay).
+            tasks_json must be a JSON array of objects: [{"title": "...", "prompt": "...", "files": ["a.py"], "role": "worker"}].
+            """
+            try:
+                tasks = json.loads(tasks_json)
+            except ValueError as exc:
+                raise ValueError(f"tasks_json harus berupa JSON array yang valid: {exc}")
+            delay = int(delay_seconds) if delay_seconds and int(delay_seconds) > 0 else int(self.cfg.swarm_delay_sec or 12)
+            res = self.swarm_store.create_run(
+                goal=goal,
+                tasks=tasks,
+                delay_sec=delay,
+                dispatch_mode=self.cfg.swarm_dispatch_mode,
+                connector_name=self.cfg.connector_name,
+            )
+            if self.swarm_dispatcher:
+                self.swarm_dispatcher.notify()
+            run = res["run"]
+            lines = [
+                f"Swarm {run['id']} dibuat ({len(res['tasks'])} tugas).",
+                f"Mode pengiriman: {run['dispatch_mode']} | jeda berurutan: {run['delay_sec']} detik per worker (tidak dikirim serentak).",
+                "Tugas terdaftar:",
+            ]
+            for t in res["tasks"]:
+                files = ", ".join(t.get("files") or []) or "-"
+                lines.append(f"- {t['id']}: {t['title']} (files: {files})")
+            lines.append("Gunakan swarm_status untuk memantau progres dan membaca ringkasan hasil tiap worker.")
+            return "\n".join(lines)
+
+        @mcp.tool(annotations=WRITE)
+        @safe
+        def swarm_claim(task_id: str = "", worker_id: str = "worker", run_id: str = "") -> str:
+            """Claim a specific swarm task or the next unlocked task from the shared Swarm Board."""
+            res = self.swarm_store.claim_task(task_id=task_id.strip(), worker_id=worker_id.strip() or "worker", run_id=run_id.strip())
+            if not res.get("ok"):
+                return res.get("message") or "Tidak ada tugas tersedia."
+            t = res["task"]
+            files = ", ".join(t.get("files") or []) or "(sesuai ruang lingkup)"
+            return (
+                f"Claimed {t['id']} ({t['title']}) oleh {t['worker_id']}.\n"
+                f"File target (terkunci untukmu): {files}\n"
+                f"Instruksi:\n{t.get('prompt', '')}"
+            )
+
+        @mcp.tool(annotations=WRITE)
+        @safe
+        def swarm_complete(task_id: str, summary: str, worker_id: str = "worker", ok: bool = True) -> str:
+            """Mark a swarm task done or failed, release its file locks, and post the summary to the board."""
+            res = self.swarm_store.complete_task(
+                task_id=task_id.strip(),
+                summary=summary,
+                worker_id=worker_id.strip() or "worker",
+                ok=bool(ok),
+            )
+            if self.swarm_dispatcher:
+                self.swarm_dispatcher.notify()
+            t = res["task"]
+            r = res.get("run") or {}
+            return f"Task {t['id']} ditandai {t['status']}. Status swarm {r.get('id', '')}: {r.get('status', '')}."
+
+        @mcp.tool(annotations=WRITE)
+        @safe
+        def swarm_post(message: str, sender: str = "coordinator", run_id: str = "") -> str:
+            """Post a coordination message to the shared Swarm Board."""
+            rec = self.swarm_store.post_message(sender=sender.strip() or "coordinator", body=message, run_id=run_id.strip(), kind="note")
+            return f"Posted #{rec['seq']} to swarm board."
+
+        @mcp.tool(annotations=READ)
+        @safe
+        def swarm_status(run_id: str = "") -> str:
+            """Read the current Swarm Board status, task summaries, file locks, dispatcher countdown, and recent messages."""
+            d_info = self.swarm_dispatcher.snapshot() if self.swarm_dispatcher else None
+            return self.swarm_store.format_status(run_id=run_id.strip(), dispatcher_info=d_info)
 
         return mcp
 

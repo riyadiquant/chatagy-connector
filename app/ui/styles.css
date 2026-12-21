@@ -243,6 +243,7 @@ html, body {
 .notice { padding: 12px 15px; border-radius: var(--radius-sm); font-size: 13px; border: 1px solid transparent; }
 .notice p { margin: 0; }
 .notice-err { background: var(--err-bg); color: var(--err-ink); border-color: var(--err-ink); }
+.notice-warn { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-ink); }
 .notice[hidden] { display: none; }
 
 /* Panels & forms */
@@ -280,6 +281,7 @@ input[type="text"],
 input[type="url"],
 input[type="password"],
 input[type="number"],
+textarea,
 select {
   width: 100%;
   padding: 8px 10px;
@@ -290,6 +292,8 @@ select {
   font: inherit;
   font-size: 13.5px;
 }
+
+textarea { resize: vertical; line-height: 1.45; }
 
 input[readonly], select:disabled { background: var(--recessed); color: var(--ink-recessed); cursor: not-allowed; }
 .helper-text { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-muted); }
@@ -315,6 +319,15 @@ input[readonly], select:disabled { background: var(--recessed); color: var(--ink
 .tool-item { padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
 .tool-item-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .tool-item-desc { font-size: 12px; color: var(--ink-muted); margin-top: 3px; }
+
+/* Swarm monitor */
+.swarm-cfg-grid { grid-template-columns: 2fr 1fr 1fr; }
+.swarm-task-list { display: flex; flex-direction: column; gap: 8px; }
+.swarm-task-card { padding: 11px 13px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: 6px; }
+.swarm-task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.swarm-task-title { font-weight: 700; font-size: 13.5px; }
+.swarm-task-meta { font-size: 12px; color: var(--ink-muted); word-break: break-word; }
+.swarm-task-summary { font-size: 12.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 9px; white-space: pre-wrap; word-break: break-word; }
 
 /* Activity & logs */
 .activity-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
@@ -366,6 +379,6 @@ input[readonly], select:disabled { background: var(--recessed); color: var(--ink
   .brand { border-bottom: 0; margin-bottom: 0; padding: 0 10px 0 0; }
   .nav-list { flex-direction: row; }
   .sidebar-footer { flex-direction: row; border-top: 0; padding-top: 0; margin-left: auto; }
-  .field-pair, .form-grid, .tools-grid { grid-template-columns: 1fr; }
+  .field-pair, .form-grid, .tools-grid, .swarm-cfg-grid { grid-template-columns: 1fr; }
   .main-area { padding: 18px 16px; }
 }

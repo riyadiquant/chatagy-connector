@@ -1,3 +1,3 @@
-"""ChatAGY Connector — Portable Permanent MCP Hub for Windows."""
+"""ChatAGY Connector: Portable Permanent MCP Hub for Windows."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

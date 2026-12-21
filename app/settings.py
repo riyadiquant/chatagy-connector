@@ -16,6 +16,7 @@ from app import paths
 
 VALID_ACCESS = ("sandbox", "full")
 VALID_TUNNELS = ("tailscale", "cloudflare_token", "custom")
+VALID_SWARM_MODES = ("auto_delay", "manual")
 _SUBDOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
 
 _lock = threading.Lock()
@@ -100,6 +101,11 @@ class AppConfig:
     connector_name: str = "ChatAGY"
     auto_start_server: bool = False
     minimize_to_tray: bool = True
+    swarm_enabled: bool = True
+    swarm_dispatch_mode: str = "auto_delay"
+    swarm_delay_sec: int = 12
+    swarm_max_workers: int = 3
+    swarm_cdp_port: int = 9225
     extra_hidden: list[str] = field(default_factory=list)
 
     def sanitized(self) -> "AppConfig":
@@ -109,7 +115,13 @@ class AppConfig:
             self.access_mode = "sandbox"
         if self.tunnel_mode not in VALID_TUNNELS:
             self.tunnel_mode = "tailscale"
+        if self.swarm_dispatch_mode not in VALID_SWARM_MODES:
+            self.swarm_dispatch_mode = "auto_delay"
         self.port = max(1024, min(65535, int(self.port or 8791)))
+        self.swarm_enabled = bool(self.swarm_enabled)
+        self.swarm_delay_sec = max(3, min(180, int(self.swarm_delay_sec or 12)))
+        self.swarm_max_workers = max(1, min(6, int(self.swarm_max_workers or 3)))
+        self.swarm_cdp_port = max(1024, min(65535, int(self.swarm_cdp_port or 9225)))
         self.desired_subdomain = normalize_subdomain(self.desired_subdomain) if self.desired_subdomain else ""
         self.connector_name = " ".join((self.connector_name or "chatagy").strip().lstrip("@").split())[:60] or "chatagy"
         self.custom_public_url = (self.custom_public_url or "").strip().rstrip("/")

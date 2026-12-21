@@ -4,6 +4,7 @@
   let state = null;
   let pwVisible = false;
   let settingsDirty = false;
+  let swarmCfgDirty = false;
   let pollTimer = null;
   let modalAction = null;
 
@@ -218,9 +219,168 @@
       : "Belum ada klien OAuth terotorisasi";
 
     renderTools(s.mcp_tools || []);
+    renderSwarm(s.swarm || {}, s.swarm_dispatcher || {}, cfg);
     renderActivities(s.activities || []);
     renderLogs(s.logs || []);
     if (!settingsDirty) populateSettings(cfg);
+  }
+
+  function renderSwarm(sw, disp, cfg) {
+    const browser = disp.browser || {};
+    const st = disp.state || "idle";
+    const blocked = st === "blocked";
+
+    $("swarm-blocked-banner").hidden = !blocked;
+    if (blocked) {
+      $("swarm-blocked-text").textContent = disp.message || "Browser worker memerlukan login atau verifikasi manusia.";
+    }
+
+    const stateMap = {
+      idle: ["Siap", "idle"],
+      waiting_delay: ["Menunggu Jeda", "warn"],
+      waiting_slot: ["Menunggu Slot", "warn"],
+      sending: ["Mengirim...", "warn"],
+      paused: ["Dijeda", "idle"],
+      blocked: ["Perlu Tindakan", "err"],
+      error: ["Error", "err"],
+    };
+    const [label, kind] = stateMap[st] || ["Siap", "idle"];
+    setChip($("swarm-disp-chip"), label, kind);
+
+    if (browser.cdp_alive) {
+      setChip($("swarm-browser-chip"), `Browser Aktif (${browser.browser_name || "CDP"})`, "ok");
+    } else if (browser.browser_found) {
+      setChip($("swarm-browser-chip"), `Browser Siap (${browser.browser_name})`, "idle");
+    } else {
+      setChip($("swarm-browser-chip"), "Chrome/Edge Tidak Ada", "err");
+    }
+
+    if (disp.message) {
+      $("swarm-disp-desc").textContent = disp.message;
+    } else if (cfg.swarm_dispatch_mode === "manual") {
+      $("swarm-disp-desc").textContent = "Mode manual aktif. Gunakan tombol Salin Prompt pada tiap tugas untuk dikirim ke tab Gemini Worker.";
+    } else {
+      $("swarm-disp-desc").textContent = `Pengiriman berjeda aktif: 1 tugas setiap ${cfg.swarm_delay_sec} detik (maks ${cfg.swarm_max_workers} worker aktif).`;
+    }
+
+    const activeRun = sw.active_run;
+    const hasActiveRun = Boolean(activeRun && !["completed", "cancelled"].includes(activeRun.status));
+    $("btn-swarm-pause").hidden = Boolean(disp.paused) || blocked;
+    $("btn-swarm-resume").hidden = !disp.paused || blocked;
+    $("btn-swarm-skip").hidden = st !== "waiting_delay";
+    $("btn-swarm-cancel").hidden = !hasActiveRun;
+
+    if (!swarmCfgDirty) {
+      $("swarm-mode").value = cfg.swarm_dispatch_mode || "auto_delay";
+      $("swarm-delay-sec").value = cfg.swarm_delay_sec || 12;
+      $("swarm-max-workers").value = cfg.swarm_max_workers || 3;
+    }
+
+    if (browser.profile_dir) {
+      $("swarm-browser-note").textContent = `Profil login browser worker tersimpan terpisah di ${browser.profile_dir} (terlindungi dari akses MCP).`;
+    }
+
+    if (activeRun) {
+      $("swarm-run-meta").textContent = `${activeRun.id} (${activeRun.status}, jeda ${activeRun.delay_sec}s, mode ${activeRun.dispatch_mode}): ${activeRun.goal}`;
+    } else {
+      $("swarm-run-meta").textContent = "Belum ada swarm run aktif.";
+    }
+
+    const taskBox = $("swarm-task-list");
+    const tasks = sw.tasks || [];
+    if (!tasks.length) {
+      taskBox.innerHTML = `<div class="empty-state"><p>Belum ada tugas. Di Gemini Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan tool swarm_dispatch.</p></div>`;
+    } else {
+      taskBox.innerHTML = "";
+      const stChipMap = {
+        queued: ["Antre", "idle"],
+        dispatched: ["Terkirim", "warn"],
+        claimed: ["Dikerjakan", "warn"],
+        done: ["Selesai", "ok"],
+        failed: ["Gagal", "err"],
+        cancelled: ["Batal", "idle"],
+      };
+      for (const t of tasks) {
+        const card = document.createElement("div");
+        card.className = "swarm-task-card";
+        const head = document.createElement("div");
+        head.className = "swarm-task-head";
+        const left = document.createElement("div");
+        left.style.display = "flex";
+        left.style.alignItems = "center";
+        left.style.gap = "8px";
+        left.style.flexWrap = "wrap";
+        const idTag = document.createElement("span");
+        idTag.className = "mono";
+        idTag.style.fontWeight = "700";
+        idTag.textContent = t.id;
+        const titleEl = document.createElement("span");
+        titleEl.className = "swarm-task-title";
+        titleEl.textContent = t.title || t.id;
+        left.appendChild(idTag);
+        left.appendChild(titleEl);
+
+        const right = document.createElement("div");
+        right.className = "inline-actions";
+        const [sl, sk] = stChipMap[t.status] || [t.status, "idle"];
+        const chip = document.createElement("span");
+        chip.className = "state-chip chip-" + sk;
+        chip.textContent = sl;
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-secondary btn-sm";
+        copyBtn.textContent = "Salin Prompt";
+        copyBtn.addEventListener("click", () => copyText(t.full_prompt || t.prompt || "", "Prompt " + t.id));
+        right.appendChild(chip);
+        right.appendChild(copyBtn);
+
+        head.appendChild(left);
+        head.appendChild(right);
+        card.appendChild(head);
+
+        const filesTxt = (t.files && t.files.length) ? t.files.join(", ") : "-";
+        const meta = document.createElement("div");
+        meta.className = "swarm-task-meta mono";
+        meta.textContent = `worker=${t.worker_id || "-"} | dispatch=${t.dispatch_status || "-"} | files=${filesTxt}`;
+        card.appendChild(meta);
+
+        if (t.summary) {
+          const sum = document.createElement("div");
+          sum.className = "swarm-task-summary";
+          sum.textContent = t.summary;
+          card.appendChild(sum);
+        } else if (t.dispatch_note) {
+          const note = document.createElement("div");
+          note.className = "swarm-task-meta";
+          note.textContent = t.dispatch_note;
+          card.appendChild(note);
+        }
+        taskBox.appendChild(card);
+      }
+    }
+
+    const msgBox = $("swarm-messages");
+    const msgs = sw.messages || [];
+    if (!msgs.length) {
+      msgBox.innerHTML = `<div class="empty-state"><p>Belum ada pesan koordinasi.</p></div>`;
+    } else {
+      msgBox.innerHTML = "";
+      for (const m of msgs.slice(-20).reverse()) {
+        const row = document.createElement("div");
+        row.className = "activity-item";
+        const main = document.createElement("div");
+        main.className = "activity-main";
+        const who = document.createElement("span");
+        who.className = "activity-tool";
+        who.textContent = `[${m.ts || ""}] ${m.sender || "system"}`;
+        const txt = document.createElement("span");
+        txt.textContent = " " + (m.body || "");
+        main.appendChild(who);
+        main.appendChild(txt);
+        row.appendChild(main);
+        msgBox.appendChild(row);
+      }
+    }
   }
 
   function renderTools(tools) {
@@ -454,6 +614,89 @@
     $("btn-clear-logs").addEventListener("click", async () => {
       const res = await api()?.clear_logs();
       if (res?.state) renderState(res.state);
+    });
+
+    // Swarm controls
+    $("swarm-config-form").addEventListener("input", () => { swarmCfgDirty = true; });
+    $("swarm-config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await api()?.save_settings({
+        swarm_dispatch_mode: $("swarm-mode").value,
+        swarm_delay_sec: parseInt($("swarm-delay-sec").value, 10) || 12,
+        swarm_max_workers: parseInt($("swarm-max-workers").value, 10) || 3,
+      });
+      if (res?.ok) {
+        swarmCfgDirty = false;
+        renderState(res.state);
+        showToast("Pengaturan jeda swarm tersimpan.", "ok");
+      } else {
+        showToast(res?.error || "Gagal menyimpan pengaturan swarm.", "err");
+      }
+    });
+
+    $("btn-swarm-browser").addEventListener("click", async () => {
+      showToast("Membuka browser worker khusus...", "info");
+      const res = await api()?.swarm_open_browser();
+      if (res?.state) renderState(res.state);
+      if (res?.ok) showToast(res.already_running ? "Browser worker sudah aktif." : "Browser worker siap. Silakan login Gemini sekali di jendela tersebut.", "ok");
+      else showToast(res?.error || "Gagal membuka browser worker.", "err");
+    });
+
+    $("btn-swarm-pause").addEventListener("click", async () => {
+      const res = await api()?.swarm_pause();
+      if (res?.state) renderState(res.state);
+      showToast("Pengiriman berjeda dijeda.", "info");
+    });
+
+    const doResume = async () => {
+      const res = await api()?.swarm_resume();
+      if (res?.state) renderState(res.state);
+      showToast("Pengiriman berjeda dilanjutkan.", "ok");
+    };
+    $("btn-swarm-resume").addEventListener("click", doResume);
+    $("btn-swarm-blocked-resume").addEventListener("click", doResume);
+
+    $("btn-swarm-skip").addEventListener("click", async () => {
+      const res = await api()?.swarm_skip_wait();
+      if (res?.state) renderState(res.state);
+      showToast("Mengirim tugas berikutnya...", "info");
+    });
+
+    $("btn-swarm-cancel").addEventListener("click", () => {
+      openConfirm(
+        "Batalkan swarm run aktif?",
+        "Semua tugas yang masih antre atau terkirim akan ditandai batal dan file lock dilepas.",
+        "Batalkan Run",
+        async () => {
+          const res = await api()?.swarm_cancel_run("");
+          if (res?.state) renderState(res.state);
+          showToast("Swarm run dibatalkan.", "info");
+        }
+      );
+    });
+
+    $("btn-swarm-clear").addEventListener("click", async () => {
+      const res = await api()?.swarm_clear_finished();
+      if (res?.state) renderState(res.state);
+      showToast("Riwayat swarm selesai dibersihkan.", "info");
+    });
+
+    $("btn-swarm-create").addEventListener("click", async () => {
+      const goal = $("swarm-new-goal").value.trim();
+      const lines = $("swarm-new-tasks").value.trim();
+      if (!goal || !lines) {
+        showToast("Isi tujuan utama dan minimal satu baris tugas.", "err");
+        return;
+      }
+      const res = await api()?.swarm_create_run(goal, lines);
+      if (res?.state) renderState(res.state);
+      if (res?.ok) {
+        $("swarm-new-goal").value = "";
+        $("swarm-new-tasks").value = "";
+        showToast(`Swarm ${res.run.id} diantrekan dengan jeda ${res.run.delay_sec} detik per worker.`, "ok");
+      } else {
+        showToast(res?.error || "Gagal membuat swarm run.", "err");
+      }
     });
 
     // Settings

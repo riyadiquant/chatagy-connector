@@ -20,6 +20,8 @@ from typing import Any
 
 from app import __version__, paths, settings, tunnel
 from app.mcp_server import PortableMCPServer, ensure_passphrase, reset_passphrase
+from app.swarm_dispatcher import SwarmDispatcher
+from app.swarm_store import SwarmStore
 
 MCP_TOOL_CATALOG = [
     {"name": "list_files", "kind": "read", "desc": "Lihat struktur folder dan file di workspace."},
@@ -31,6 +33,11 @@ MCP_TOOL_CATALOG = [
     {"name": "start_background", "kind": "exec", "desc": "Mulai proses latar belakang (dev server / watcher)."},
     {"name": "stop_background", "kind": "write", "desc": "Hentikan proses latar belakang aktif."},
     {"name": "list_background", "kind": "read", "desc": "Tampilkan daftar proses latar belakang aktif."},
+    {"name": "swarm_dispatch", "kind": "write", "desc": "Buat swarm run dan antrekan tugas berjeda satu per satu."},
+    {"name": "swarm_claim", "kind": "write", "desc": "Ambil tugas bebas dengan penguncian target file."},
+    {"name": "swarm_complete", "kind": "write", "desc": "Laporkan hasil tugas, lepas file lock, dan perbarui board."},
+    {"name": "swarm_post", "kind": "write", "desc": "Kirim catatan koordinasi ke papan pesan swarm."},
+    {"name": "swarm_status", "kind": "read", "desc": "Baca status tugas, hitungan jeda dispatcher, dan ringkasan hasil."},
 ]
 
 
@@ -46,6 +53,8 @@ class AppController:
 
         self.server: PortableMCPServer | None = None
         self.tunnel = tunnel.TunnelManager(on_log=self.add_log)
+        self.swarm_store = SwarmStore()
+        self.swarm_dispatcher = SwarmDispatcher(self.swarm_store, on_log=self.add_log)
         self._busy_stack = False
         self._downloading_cf = False
         self._installing_ts = False
@@ -119,6 +128,11 @@ class AppController:
                 "connector_name": cfg.connector_name,
                 "auto_start_server": cfg.auto_start_server,
                 "minimize_to_tray": cfg.minimize_to_tray,
+                "swarm_enabled": cfg.swarm_enabled,
+                "swarm_dispatch_mode": cfg.swarm_dispatch_mode,
+                "swarm_delay_sec": cfg.swarm_delay_sec,
+                "swarm_max_workers": cfg.swarm_max_workers,
+                "swarm_cdp_port": cfg.swarm_cdp_port,
             },
             "server": {
                 "running": srv_running,
@@ -133,6 +147,8 @@ class AppController:
             "passphrase": ensure_passphrase(),
             "oauth": self._saved_oauth_summary(),
             "mcp_tools": MCP_TOOL_CATALOG,
+            "swarm": self.swarm_store.snapshot(),
+            "swarm_dispatcher": self.swarm_dispatcher.snapshot(),
             "busy": self._busy_stack,
             "downloading_cf": self._downloading_cf,
             "installing_ts": self._installing_ts,
@@ -250,6 +266,8 @@ class AppController:
                 public_url=pub_url,
                 on_log=self.add_log,
                 on_activity=self._on_activity,
+                swarm_store=self.swarm_store,
+                swarm_dispatcher=self.swarm_dispatcher,
             )
             self.server.start()
             return {"ok": True, "mcp_url": f"{pub_url}/mcp", "state": self.get_state()}
@@ -378,7 +396,72 @@ class AppController:
             return {"ok": True}
         return {"ok": False, "error": "URL tidak valid."}
 
+    # ------------------------------------------------------------------ swarm controls
+
+    def swarm_open_browser(self) -> dict[str, Any]:
+        res = self.swarm_dispatcher.open_worker_browser()
+        res["state"] = self.get_state()
+        return res
+
+    def swarm_pause(self) -> dict[str, Any]:
+        self.swarm_dispatcher.pause()
+        return {"ok": True, "state": self.get_state()}
+
+    def swarm_resume(self) -> dict[str, Any]:
+        self.swarm_dispatcher.resume()
+        return {"ok": True, "state": self.get_state()}
+
+    def swarm_skip_wait(self) -> dict[str, Any]:
+        self.swarm_dispatcher.skip_wait()
+        return {"ok": True, "state": self.get_state()}
+
+    def swarm_create_run(self, goal: str, task_lines: str) -> dict[str, Any]:
+        try:
+            cfg = settings.load_config()
+            raw_items = [ln.strip() for ln in (task_lines or "").splitlines() if ln.strip()]
+            if not raw_items:
+                return {"ok": False, "error": "Isi minimal satu baris tugas.", "state": self.get_state()}
+            tasks = []
+            for idx, ln in enumerate(raw_items, 1):
+                if "|" in ln:
+                    parts = [p.strip() for p in ln.split("|", 2)]
+                    title = parts[0] or f"Tugas {idx}"
+                    prompt = parts[1] if len(parts) > 1 and parts[1] else title
+                    files = [f.strip() for f in parts[2].split(",") if f.strip()] if len(parts) > 2 else []
+                else:
+                    title = ln[:90]
+                    prompt = ln
+                    files = []
+                tasks.append({"title": title, "prompt": prompt, "files": files, "role": "worker"})
+            res = self.swarm_store.create_run(
+                goal=goal,
+                tasks=tasks,
+                delay_sec=cfg.swarm_delay_sec,
+                dispatch_mode=cfg.swarm_dispatch_mode,
+                connector_name=cfg.connector_name,
+            )
+            self.swarm_dispatcher.notify()
+            self.add_log("info", f"Swarm {res['run']['id']} dibuat dari GUI ({len(tasks)} tugas, jeda {cfg.swarm_delay_sec}s).")
+            return {"ok": True, "run": res["run"], "state": self.get_state()}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "state": self.get_state()}
+
+    def swarm_cancel_run(self, run_id: str = "") -> dict[str, Any]:
+        res = self.swarm_store.cancel_run(run_id)
+        self.swarm_dispatcher.notify()
+        res["state"] = self.get_state()
+        return res
+
+    def swarm_clear_finished(self) -> dict[str, Any]:
+        res = self.swarm_store.clear_finished()
+        res["state"] = self.get_state()
+        return res
+
     def shutdown(self) -> None:
+        try:
+            self.swarm_dispatcher.shutdown()
+        except Exception:
+            pass
         if self.server:
             try:
                 self.server.stop()

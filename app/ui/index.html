@@ -36,6 +36,16 @@
           <span>Hubungkan Klien</span>
         </button>
 
+        <button type="button" class="nav-btn" role="tab" aria-selected="false" data-view="swarm">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="6" cy="12" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="18" cy="6" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="18" cy="18" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M8.5 11L15.6 7.2M8.5 13L15.6 16.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Swarm Worker</span>
+        </button>
+
         <button type="button" class="nav-btn" role="tab" aria-selected="false" data-view="logs">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M6 4H18V20H6V4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
@@ -265,9 +275,114 @@
         <section class="panel">
           <div class="panel-head">
             <h2>MCP Tools yang Tersedia</h2>
-            <span class="drawer-count mono" id="tools-count">9</span>
+            <span class="drawer-count mono" id="tools-count">14</span>
           </div>
           <div class="tools-grid" id="tools-grid"></div>
+        </section>
+      </section>
+
+      <!-- VIEW: SWARM WORKER DISPATCHER -->
+      <section class="view" id="view-swarm" aria-labelledby="heading-swarm">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-swarm">Swarm &amp; Pengiriman Berjeda</h1>
+            <p class="subtitle">Koordinator membagi tugas lewat MCP, lalu aplikasi mengirimkannya satu per satu ke tab worker Gemini Web dengan jeda aman.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-secondary" id="btn-swarm-browser">Buka Browser Worker</button>
+          </div>
+        </header>
+
+        <div class="notice notice-warn" id="swarm-blocked-banner" hidden>
+          <p id="swarm-blocked-text">Pengiriman berhenti otomatis karena browser worker memerlukan login atau verifikasi.</p>
+          <div class="inline-actions space-top-sm">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-swarm-blocked-resume">Sudah Selesai, Lanjutkan</button>
+          </div>
+        </div>
+
+        <div class="control-banner">
+          <div class="banner-info">
+            <div class="banner-title-row">
+              <span class="state-chip chip-idle" id="swarm-disp-chip">Siap</span>
+              <span class="state-chip chip-idle" id="swarm-browser-chip">Browser Mati</span>
+            </div>
+            <p class="banner-desc" id="swarm-disp-desc">Tidak ada antrean tugas. Kirim perintah swarm dari jendela Gemini Koordinator atau buat uji coba di bawah.</p>
+          </div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-swarm-pause">Jeda</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-swarm-resume" hidden>Lanjutkan</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-swarm-skip" hidden>Kirim Berikutnya</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-swarm-cancel" hidden>Batalkan Run</button>
+          </div>
+        </div>
+
+        <form class="panel" id="swarm-config-form">
+          <div class="panel-head">
+            <h2>Pengaturan Jeda &amp; Antrean Worker</h2>
+            <button type="submit" class="btn btn-primary btn-sm" id="btn-swarm-save-cfg">Simpan Pengaturan Swarm</button>
+          </div>
+          <div class="form-grid swarm-cfg-grid">
+            <div class="field">
+              <label for="swarm-mode">Mode Pengiriman</label>
+              <select id="swarm-mode">
+                <option value="auto_delay">Otomatis Berjeda (Tab Gemini Web satu per satu)</option>
+                <option value="manual">Manual (Antre di Swarm Board saja)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="swarm-delay-sec">Jeda Antar Worker (detik)</label>
+              <input id="swarm-delay-sec" type="number" min="3" max="180" value="12">
+            </div>
+            <div class="field">
+              <label for="swarm-max-workers">Maksimal Worker Aktif</label>
+              <input id="swarm-max-workers" type="number" min="1" max="6" value="3">
+            </div>
+          </div>
+          <p class="helper-text space-top-sm" id="swarm-browser-note">Profil browser worker disimpan terpisah di data\browser-profile\ agar login Gemini tersimpan dan terlindungi dari akses MCP.</p>
+        </form>
+
+        <section class="panel" aria-labelledby="heading-swarm-tasks">
+          <div class="panel-head">
+            <div>
+              <h2 id="heading-swarm-tasks">Antrean &amp; Status Tugas Swarm</h2>
+              <p class="helper-text" id="swarm-run-meta">Belum ada swarm run aktif.</p>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-swarm-clear">Bersihkan Riwayat Selesai</button>
+            </div>
+          </div>
+          <div class="swarm-task-list" id="swarm-task-list">
+            <div class="empty-state"><p>Belum ada tugas. Di Gemini Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan tool swarm_dispatch.</p></div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="heading-swarm-new">
+          <div class="panel-head">
+            <h2>Buat Swarm Run dari Aplikasi (Opsional)</h2>
+          </div>
+          <div class="form-grid">
+            <div class="field field-full">
+              <label for="swarm-new-goal">Tujuan Utama Swarm</label>
+              <input id="swarm-new-goal" type="text" placeholder="Contoh: Audit modul autentikasi dan perbaiki dokumentasi">
+            </div>
+            <div class="field field-full">
+              <label for="swarm-new-tasks">Daftar Tugas (1 baris per worker, format: Judul | Instruksi | file1,file2)</label>
+              <textarea id="swarm-new-tasks" rows="3" class="mono" placeholder="Audit auth | Periksa validasi token dan tulis ringkasan | app/auth.py&#10;Perbarui README | Sesuaikan langkah instalasi | README.md"></textarea>
+            </div>
+          </div>
+          <div class="inline-actions space-top-sm">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-swarm-create">Antrekan Berjeda</button>
+            <span class="helper-text" style="margin:0">Tugas dikirim satu per satu sesuai jeda yang diatur, bukan serentak.</span>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="heading-swarm-board">
+          <div class="panel-head">
+            <h2 id="heading-swarm-board">Papan Pesan Swarm</h2>
+          </div>
+          <div class="activity-list" id="swarm-messages">
+            <div class="empty-state"><p>Belum ada pesan koordinasi.</p></div>
+          </div>
         </section>
       </section>
 

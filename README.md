@@ -15,7 +15,7 @@
 
 **ChatAGY Connector** adalah aplikasi desktop portabel Windows yang menjalankan server **Model Context Protocol (MCP)** lokal dan mempublikasikannya melalui endpoint **HTTPS permanen**. Aplikasi ini berfokus pada satu hal: menjaga alamat subdomain dan domain konektor tetap terkunci di antara setiap restart, sehingga klien MCP (seperti Custom Connectors di Gemini) cukup dihubungkan sekali saja.
 
-Tidak ada fitur chat, swarm, atau otomasi browser di dalam aplikasi ini. Seluruh antarmuka difokuskan pada manajemen server MCP, penguncian domain, kredensial OAuth, ruang kerja (workspace), dan log aktivitas.
+Tidak ada fitur chat di dalam aplikasi ini. Seluruh antarmuka difokuskan pada manajemen server MCP, penguncian domain, kredensial OAuth, koordinasi Swarm Worker berjeda, ruang kerja (workspace), dan log aktivitas.
 
 ## Masalah yang Diselesaikan
 
@@ -42,6 +42,7 @@ flowchart LR
 - **OAuth 2.1 Persisten:** mendukung Dynamic Client Registration dengan perlindungan passphrase, Access Token 30 hari, Refresh Token 365 hari, serta pembatasan gagal login (maksimal 10 percobaan per 15 menit).
 - **Mode Akses Sandbox & Full PC:** membatasi path ke satu folder workspace dalam mode `sandbox`, atau memberikan akses seperti user Windows dengan proteksi folder sensitif pada mode `full`.
 - **Berjalan Mandiri & Ringan:** port default `8792` dengan single-instance mutex (`Local\ChatAGYConnectorMutex`), minimasi ke system tray, serta dua tema antarmuka (Terang dan Gelap).
+- **Swarm Worker Berjeda (Opsional):** koordinator di Gemini Web membagi tugas melalui `swarm_dispatch`, lalu aplikasi menyimpannya di `data\swarm\board.json` dengan *file lock* dan mengirimkannya satu per satu ke tab worker Gemini Web dengan jeda yang dapat diatur (`3` sampai `180` detik, default `12` detik) atau mode salin-tempel manual.
 - **Log Aktivitas Real-Time:** mencatat panggilan tool MCP dan permintaan HTTP di panel Aktivitas & Log maupun berkas `data\logs\app.log`.
 
 ## Perbandingan Jalur Domain Permanen
@@ -73,7 +74,16 @@ flowchart LR
 3. Tempel **MCP Server URL** permanen, lanjutkan persetujuan Google, lalu masukkan **Passphrase** pada halaman **Otorisasi ChatAGY Connector**.
 4. Beri nama konektor (misalnya `chatagy`), lalu panggil dari chat dengan `@chatagy`.
 
-## Daftar MCP Tools (9 Tool)
+## Swarm Worker (Pengiriman Berjeda)
+
+Swarm Worker memungkinkan satu jendela chat Gemini Web bertindak sebagai **koordinator**, sementara tugas dibagi ke beberapa tab worker Gemini Web secara **berurutan dengan jeda** (tidak dikirim serentak).
+
+1. Buka tab **Swarm Worker** dan atur **Mode Pengiriman** (`auto_delay` atau `manual`), **Jeda Antar Worker** (default `12` detik), dan **Maksimal Worker Aktif** (default `3`).
+2. Untuk mode `auto_delay`, klik **Buka Browser Worker** lalu login ke Gemini Web satu kali. Profil browser disimpan terpisah di `data\browser-profile\` dan dilindungi dari akses MCP.
+3. Dari jendela Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan `swarm_dispatch`. Aplikasi mengirim tugas satu per satu sambil menampilkan hitung mundur jeda, dan berhenti otomatis bila menemukan halaman login atau verifikasi manusia/CAPTCHA.
+4. Jika selector UI Gemini berubah, setiap kartu tugas menyediakan tombol **Salin Prompt** agar tetap bisa dijalankan secara manual tanpa mengganggu server MCP.
+
+## Daftar MCP Tools (14 Tool)
 
 Semua keluaran tool dibatasi maksimal 30.000 karakter per respons untuk menjaga kestabilan konteks klien.
 
@@ -88,6 +98,11 @@ Semua keluaran tool dibatasi maksimal 30.000 karakter per respons untuk menjaga 
 | `start_background` | Exec | `name`, `command`, `cwd="."` | Menjalankan proses latar belakang (dev server, watcher) |
 | `stop_background` | Write | `name` | Menghentikan proses latar belakang yang dikelola aplikasi |
 | `list_background` | Read | tidak ada | Menampilkan status proses latar belakang aktif |
+| `swarm_dispatch` | Write | `goal`, `tasks_json`, `delay_seconds=0` | Membuat swarm run dan mengantrekan tugas berjeda satu per satu |
+| `swarm_claim` | Write | `task_id=""`, `worker_id="worker"`, `run_id=""` | Mengambil tugas bebas beserta penguncian file target |
+| `swarm_complete` | Write | `task_id`, `summary`, `worker_id="worker"`, `ok=True` | Menandai tugas selesai/gagal, melepas *file lock*, dan mencatat ringkasan |
+| `swarm_post` | Write | `message`, `sender="coordinator"`, `run_id=""` | Mengirim pesan koordinasi ke papan pesan swarm |
+| `swarm_status` | Read | `run_id=""` | Membaca status swarm, antrean tugas, hitung mundur jeda, dan pesan terbaru |
 
 ## Struktur Folder Portable
 
@@ -99,13 +114,16 @@ ChatAGY-Connector/
 ├── vendor/
 │   └── cloudflared.exe        # Binary resmi Cloudflare Tunnel (hanya di paket rilis)
 └── data/                      # Dibuat otomatis saat aplikasi dijalankan pertama kali
-    ├── config.json            # Pengaturan aplikasi, port, mode akses, nama konektor
+    ├── browser-profile/       # Profil login browser worker Swarm (terpisah & terlindungi)
+    ├── config.json            # Pengaturan aplikasi, port, mode akses, jeda swarm
     ├── domain.lock.json       # Kunci domain & subdomain permanen
     ├── logs/
     │   └── app.log            # Log HTTP dan panggilan tool
     ├── server/
     │   ├── oauth.json         # Klien terdaftar dan token OAuth 2.1
     │   └── passphrase         # Passphrase otorisasi lokal
+    ├── swarm/
+    │   └── board.json         # Papan pesan, antrean tugas, dan file lock Swarm
     └── workspace/             # Folder sandbox default
 ```
 

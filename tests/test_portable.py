@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,8 @@ os.environ["AGY_PORTABLE_DATA"] = tempfile.mkdtemp(prefix="agy-mcphub-test-")
 
 from app import mcp_server, paths, settings, tunnel
 from app.controller import AppController
+from app.swarm_dispatcher import SwarmDispatcher
+from app.swarm_store import SwarmStore
 
 
 class TestMCPHubPortable(unittest.TestCase):
@@ -79,6 +82,9 @@ class TestMCPHubPortable(unittest.TestCase):
             self.assertNotIn("submit_answer", tools)
             self.assertIn("read_file", tools)
             self.assertIn("run_command", tools)
+            for sw_tool in ("swarm_dispatch", "swarm_claim", "swarm_complete", "swarm_post", "swarm_status"):
+                self.assertIn(sw_tool, tools)
+            self.assertEqual(len(tools), 14)
             r = urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5)
             data = json.loads(r.read().decode("utf-8"))
             self.assertTrue(data["ok"])
@@ -86,6 +92,75 @@ class TestMCPHubPortable(unittest.TestCase):
             self.assertEqual(r2.status, 200)
         finally:
             srv.stop()
+
+    def test_swarm_store_file_locks_and_lifecycle(self):
+        store = SwarmStore()
+        res = store.create_run(
+            goal="Refactor auth dan docs",
+            tasks=[
+                {"title": "Edit auth", "prompt": "Perbaiki auth", "files": ["app/auth.py"]},
+                {"title": "Conflict auth", "prompt": "Ubah auth juga", "files": ["app/auth.py"]},
+                {"title": "Edit docs", "prompt": "Update README", "files": ["README.md"]},
+            ],
+            delay_sec=3,
+            dispatch_mode="manual",
+            connector_name="chatagy",
+        )
+        t1, t2, t3 = res["tasks"]
+        self.assertTrue(t1["full_prompt"].startswith("@chatagy "))
+
+        c1 = store.claim_task(task_id=t1["id"], worker_id="w1")
+        self.assertTrue(c1["ok"])
+        # t2 overlaps app/auth.py so must fail while t1 holds lock
+        with self.assertRaises(ValueError):
+            store.claim_task(task_id=t2["id"], worker_id="w2")
+        # t3 has no overlap so auto-claim picks t3 safely
+        c3 = store.claim_task(worker_id="w2", run_id=res["run"]["id"])
+        self.assertTrue(c3["ok"])
+        self.assertEqual(c3["task"]["id"], t3["id"])
+
+        # Releasing t1 unlocks t2
+        store.complete_task(t1["id"], "Auth selesai", worker_id="w1", ok=True)
+        c2 = store.claim_task(task_id=t2["id"], worker_id="w2")
+        self.assertTrue(c2["ok"])
+        store.complete_task(t2["id"], "Conflict selesai", worker_id="w2", ok=True)
+        done = store.complete_task(t3["id"], "Docs selesai", worker_id="w2", ok=True)
+        self.assertEqual(done["run"]["status"], "completed")
+        self.assertEqual(store.snapshot()["file_locks"], {})
+
+    def test_swarm_dispatcher_sequential_delay(self):
+        settings.update_config({"swarm_enabled": True, "swarm_dispatch_mode": "auto_delay", "swarm_delay_sec": 3, "swarm_max_workers": 3})
+        store = SwarmStore()
+        events: list[tuple[str, float]] = []
+
+        def fake_sender(task, cfg):
+            events.append((task["id"], time.monotonic()))
+            return "sent", "ok"
+
+        disp = SwarmDispatcher(store, sender_fn=fake_sender)
+        try:
+            res = store.create_run(
+                goal="Tes jeda berurutan",
+                tasks=[
+                    {"title": "T1", "prompt": "satu"},
+                    {"title": "T2", "prompt": "dua"},
+                ],
+                delay_sec=3,
+                dispatch_mode="auto_delay",
+                connector_name="chatagy",
+            )
+            disp.notify()
+            deadline = time.time() + 7.5
+            while len(events) < 2 and time.time() < deadline:
+                time.sleep(0.15)
+            self.assertEqual(len(events), 2, f"Expected 2 sequential dispatches, got {events}")
+            gap = events[1][1] - events[0][1]
+            self.assertGreaterEqual(gap, 2.7, f"Dispatches fired too close together: {gap:.2f}s")
+            self.assertEqual(events[0][0], res["tasks"][0]["id"])
+            self.assertEqual(events[1][0], res["tasks"][1]["id"])
+        finally:
+            disp.shutdown()
+            store.cancel_run()
 
     def test_ui_ids_and_no_em_dash(self):
         ui = paths.ui_dir()
