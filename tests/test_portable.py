@@ -212,6 +212,36 @@ class TestMCPHubPortable(unittest.TestCase):
             ("https://gemini.google.com/app?authuser=worker%40example.com", "authuser=worker@example.com"),
         )
 
+    def test_auto_delay_follows_coordinator_tab_not_worker_tab(self):
+        from unittest.mock import patch
+
+        store = SwarmStore()
+        disp = SwarmDispatcher(store)
+        try:
+            disp._worker_target_ids.add("worker-1")
+            fake_targets = json.dumps([
+                {"id": "worker-1", "type": "page", "url": "https://gemini.google.com/u/0/app/oldworker"},
+                {"id": "coord-1", "type": "page", "url": "https://gemini.google.com/u/2/app/coordinator"},
+            ]).encode("utf-8")
+
+            class _FakeResp:
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self): return fake_targets
+
+            with patch("urllib.request.urlopen", return_value=_FakeResp()):
+                port, tab = disp._find_existing_gemini_cdp(9225, exclude_ids=disp._worker_target_ids)
+                self.assertEqual(port, 9225)
+                self.assertEqual(tab["id"], "coord-1")
+
+            cfg = settings.AppConfig(swarm_dispatch_mode="auto_delay", swarm_account_hint="").sanitized()
+            target_url, label, _ = disp._resolve_target_url(cfg, coord_tab=tab)
+            self.assertEqual(target_url, "https://gemini.google.com/u/2/app")
+            self.assertEqual(label, "/u/2")
+        finally:
+            disp.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -236,6 +236,7 @@ class SwarmDispatcher:
         self._current_task_id = ""
         self._next_dispatch_at = 0.0
         self._last_sent_at = 0.0
+        self._worker_target_ids: set[str] = set()
         self._browser_proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self._start_loop()
@@ -287,13 +288,19 @@ class SwarmDispatcher:
         except Exception:
             return False
 
-    def _find_existing_gemini_cdp(self, preferred_port: int) -> tuple[int, dict[str, Any] | None]:
-        """Scan local loopback CDP ports for an already-open browser with a Gemini tab."""
+    def _find_existing_gemini_cdp(
+        self,
+        preferred_port: int,
+        exclude_ids: set[str] | None = None,
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Scan local loopback CDP ports for the Coordinator Gemini tab (skipping worker tabs we opened)."""
+        excluded = exclude_ids or set()
         seen: list[int] = []
         for p in (preferred_port, *COMMON_CDP_PORTS):
             if p and p not in seen:
                 seen.append(p)
         fallback_port = 0
+        fallback_tab: dict[str, Any] | None = None
         for port in seen:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=0.6) as resp:
@@ -304,13 +311,19 @@ class SwarmDispatcher:
                         continue
                     for tgt in targets:
                         url = str(tgt.get("url") or "").lower()
-                        if tgt.get("type") == "page" and "gemini.google.com" in url:
-                            return port, tgt
+                        if tgt.get("type") != "page" or "gemini.google.com" not in url:
+                            continue
+                        tid = str(tgt.get("id") or "")
+                        if tid and tid in excluded:
+                            if not fallback_tab:
+                                fallback_port, fallback_tab = port, tgt
+                            continue
+                        return port, tgt
                     if not fallback_port:
                         fallback_port = port
             except Exception:
                 continue
-        return fallback_port, None
+        return fallback_port, fallback_tab
 
     def _open_tab_in_existing_browser(self, url: str = GEMINI_URL) -> tuple[bool, str]:
         """Open a tab directly inside the user's already-logged-in browser window (no custom profile)."""
@@ -389,7 +402,7 @@ class SwarmDispatcher:
         cfg = settings.load_config()
         port = cdp_port or cfg.swarm_cdp_port
         exe = find_chromium_browser()
-        found_port, gem_tab = self._find_existing_gemini_cdp(port)
+        found_port, gem_tab = self._find_existing_gemini_cdp(port, exclude_ids=self._worker_target_ids)
         if cfg.swarm_account_hint:
             target_url, target_label = settings.extract_gemini_account_url(cfg.swarm_account_hint)
         elif gem_tab:
@@ -411,7 +424,7 @@ class SwarmDispatcher:
     def open_worker_browser(self, open_url: str = "") -> dict[str, Any]:
         cfg = settings.load_config()
         if cfg.swarm_dispatch_mode == "reuse_window":
-            found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port)
+            found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port, exclude_ids=self._worker_target_ids)
             target_url, target_label, _ = self._resolve_target_url(cfg, coord_tab=gem_tab)
             url_to_open = open_url or target_url
             if found_port and gem_tab:
@@ -576,13 +589,19 @@ class SwarmDispatcher:
         encoded = urllib.parse.quote(url, safe=":/?&=")
         req = urllib.request.Request(f"http://127.0.0.1:{cdp_port}/json/new?{encoded}", method="PUT")
         with urllib.request.urlopen(req, timeout=8) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            tab = json.loads(resp.read().decode("utf-8"))
+        tid = str(tab.get("id") or "")
+        if tid:
+            if len(self._worker_target_ids) > 200:
+                self._worker_target_ids.clear()
+            self._worker_target_ids.add(tid)
+        return tab
 
     def _send_via_existing_window(self, task: dict[str, Any], cfg: settings.AppConfig) -> tuple[str, str]:
         """Reuse the already-logged-in Coordinator browser window and match its Google account slot."""
         run = self.store.snapshot().get("active_run") or {}
         run_hint = str(run.get("account_hint") or "") if run.get("id") == task.get("run_id") else ""
-        found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port)
+        found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port, exclude_ids=self._worker_target_ids)
         target_url, target_label, expected_email = self._resolve_target_url(
             cfg,
             run_account_hint=run_hint,
@@ -633,7 +652,12 @@ class SwarmDispatcher:
         if not target_url:
             run = self.store.snapshot().get("active_run") or {}
             run_hint = str(run.get("account_hint") or "") if run.get("id") == task.get("run_id") else ""
-            target_url, target_label, expected_email = self._resolve_target_url(cfg, run_account_hint=run_hint)
+            _, coord_tab = self._find_existing_gemini_cdp(port, exclude_ids=self._worker_target_ids)
+            target_url, target_label, expected_email = self._resolve_target_url(
+                cfg,
+                run_account_hint=run_hint,
+                coord_tab=coord_tab,
+            )
         if not self._browser_cdp_alive(port):
             if not allow_launch_profile:
                 return "manual", f"Port CDP {port} tidak merespons. Gunakan tombol Salin Prompt."
