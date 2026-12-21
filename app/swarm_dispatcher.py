@@ -448,6 +448,20 @@ class SwarmDispatcher:
         url_to_open = open_url or target_url
         port = cfg.swarm_cdp_port
         if self._browser_cdp_alive(port):
+            if prefer_cdp:
+                try:
+                    tab = self._open_new_tab(port, url_to_open)
+                    ws_url = str(tab.get("webSocketDebuggerUrl") or "")
+                    if ws_url:
+                        cdp = _LoopbackCDP(ws_url, timeout=4.0)
+                        try:
+                            cdp.call("Page.bringToFront", timeout=4.0)
+                        finally:
+                            cdp.close()
+                except Exception:
+                    pass
+                self._emit("info", f"Tab Gemini baru dibuka dan dibawa ke depan (CDP port {port}).")
+                return {"ok": True, "already_running": True, "opened_tab": True, "cdp_port": port, "target_url": url_to_open}
             self._emit("info", f"Browser worker CDP sudah aktif di port {port}.")
             return {"ok": True, "already_running": True, "cdp_port": port, "target_url": url_to_open}
         exe = find_chromium_browser()

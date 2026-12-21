@@ -671,7 +671,21 @@
 
     // Swarm controls
     $("swarm-config-form").addEventListener("input", () => { swarmCfgDirty = true; });
-    $("swarm-auto-approve").addEventListener("change", () => { swarmCfgDirty = true; });
+    $("swarm-auto-approve").addEventListener("change", async () => {
+      const enabled = $("swarm-auto-approve").checked;
+      const res = await api()?.save_settings({ swarm_auto_approve: enabled });
+      if (res?.ok) {
+        renderState(res.state);
+        showToast(
+          enabled
+            ? "Auto-klik 'Selalu izinkan' AKTIF (berlaku di jendela Chrome ChatAGY)."
+            : "Auto-klik 'Selalu izinkan' dimatikan.",
+          enabled ? "ok" : "info"
+        );
+      } else {
+        showToast(res?.error || "Gagal menyimpan opsi auto-klik.", "err");
+      }
+    });
     $("swarm-account-hint").addEventListener("input", () => updateSwarmAccountPreview());
     $("swarm-config-form").addEventListener("submit", async (e) => {
       e.preventDefault();
