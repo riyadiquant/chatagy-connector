@@ -753,9 +753,10 @@ class PortableMCPServer:
 
         @mcp.tool(annotations=WRITE)
         @safe
-        def swarm_dispatch(goal: str, tasks_json: str, delay_seconds: int = 0) -> str:
+        def swarm_dispatch(goal: str, tasks_json: str, delay_seconds: int = 0, account_hint: str = "") -> str:
             """Create a swarm run and queue tasks for sequential staggered delivery (one by one with delay).
             tasks_json must be a JSON array of objects: [{"title": "...", "prompt": "...", "files": ["a.py"], "role": "worker"}].
+            Optional account_hint: Google account slot (e.g. "0", "1", "2"), coordinator Gemini URL containing /u/N/, or Google email so new worker tabs match the coordinator account.
             """
             try:
                 tasks = json.loads(tasks_json)
@@ -768,6 +769,7 @@ class PortableMCPServer:
                 delay_sec=delay,
                 dispatch_mode=self.cfg.swarm_dispatch_mode,
                 connector_name=self.cfg.connector_name,
+                account_hint=account_hint.strip(),
             )
             if self.swarm_dispatcher:
                 self.swarm_dispatcher.notify()

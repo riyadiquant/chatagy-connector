@@ -193,8 +193,9 @@ class SwarmStore:
         goal: str,
         tasks: list[dict[str, Any]],
         delay_sec: int = 12,
-        dispatch_mode: str = "auto_delay",
+        dispatch_mode: str = "reuse_window",
         connector_name: str = "chatagy",
+        account_hint: str = "",
     ) -> dict[str, Any]:
         goal_clean = (goal or "").strip()
         if not goal_clean:
@@ -214,8 +215,9 @@ class SwarmStore:
                 "goal": goal_clean[:600],
                 "status": "queued",
                 "delay_sec": delay_sec,
-                "dispatch_mode": dispatch_mode if dispatch_mode in ("auto_delay", "manual") else "auto_delay",
+                "dispatch_mode": dispatch_mode if dispatch_mode in ("reuse_window", "auto_delay", "manual") else "reuse_window",
                 "connector_name": (connector_name or "chatagy").strip().lstrip("@") or "chatagy",
+                "account_hint": (account_hint or "").strip()[:200],
                 "created_at": created,
                 "updated_at": created,
             }

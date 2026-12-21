@@ -170,11 +170,47 @@ class TestMCPHubPortable(unittest.TestCase):
         for text in (html, css, js):
             self.assertNotIn("—", text)
         self.assertEqual(settings.AppConfig().desired_subdomain, "")
+        self.assertEqual(settings.AppConfig().swarm_dispatch_mode, "reuse_window")
+        self.assertEqual(settings.AppConfig().swarm_account_hint, "")
         self.assertNotIn("atau kmj", html.lower())
         self.assertNotIn("|| ts.subdomain", js)
         html_ids = set(re.findall(r'id="([^"]+)"', html))
         js_ids = set(re.findall(r'\$\("([^"]+)"\)', js))
         self.assertEqual(js_ids - html_ids, set())
+
+    def test_gemini_multi_account_url_resolution(self):
+        self.assertEqual(
+            settings.extract_gemini_account_url(""),
+            ("https://gemini.google.com/app", "auto"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("1"),
+            ("https://gemini.google.com/u/1/app", "/u/1"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("u/2"),
+            ("https://gemini.google.com/u/2/app", "/u/2"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("https://gemini.google.com/u/3/app/abc123def"),
+            ("https://gemini.google.com/u/3/app", "/u/3"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("https://gemini.google.com/app?authuser=2"),
+            ("https://gemini.google.com/u/2/app", "/u/2"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("https://gemini.google.com/app/xyz"),
+            ("https://gemini.google.com/u/0/app", "/u/0"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("worker@example.com"),
+            ("https://gemini.google.com/app?authuser=worker%40example.com", "authuser=worker@example.com"),
+        )
+        self.assertEqual(
+            settings.extract_gemini_account_url("https://gemini.google.com/app?authuser=worker%40example.com"),
+            ("https://gemini.google.com/app?authuser=worker%40example.com", "authuser=worker@example.com"),
+        )
 
 
 if __name__ == "__main__":

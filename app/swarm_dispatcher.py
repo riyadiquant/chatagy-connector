@@ -11,8 +11,10 @@ Design goals:
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -20,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
@@ -27,6 +30,47 @@ from app import paths, settings
 from app.swarm_store import SwarmStore
 
 GEMINI_URL = "https://gemini.google.com/app"
+COMMON_CDP_PORTS = (9222, 9223, 9224, 9225, 9333)
+
+
+def copy_to_clipboard(text: str) -> bool:
+    """Copy Unicode text to the Windows clipboard via Win32 ctypes (no console flash)."""
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        data = (text + "\0").encode("utf-16-le")
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+
+        if not user32.OpenClipboard(None):
+            return False
+        try:
+            user32.EmptyClipboard()
+            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not hmem:
+                return False
+            ptr = kernel32.GlobalLock(hmem)
+            if not ptr:
+                return False
+            try:
+                ctypes.memmove(ptr, data, len(data))
+            finally:
+                kernel32.GlobalUnlock(hmem)
+            user32.SetClipboardData(CF_UNICODETEXT, hmem)
+            return True
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
 
 
 def find_chromium_browser() -> Path | None:
@@ -238,29 +282,153 @@ class SwarmDispatcher:
 
     def _browser_cdp_alive(self, cdp_port: int) -> bool:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/version", timeout=1.5) as resp:
+            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/version", timeout=0.8) as resp:
                 return resp.status == 200
         except Exception:
             return False
+
+    def _find_existing_gemini_cdp(self, preferred_port: int) -> tuple[int, dict[str, Any] | None]:
+        """Scan local loopback CDP ports for an already-open browser with a Gemini tab."""
+        seen: list[int] = []
+        for p in (preferred_port, *COMMON_CDP_PORTS):
+            if p and p not in seen:
+                seen.append(p)
+        fallback_port = 0
+        for port in seen:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=0.6) as resp:
+                    if resp.status != 200:
+                        continue
+                    targets = json.loads(resp.read().decode("utf-8"))
+                    if not isinstance(targets, list):
+                        continue
+                    for tgt in targets:
+                        url = str(tgt.get("url") or "").lower()
+                        if tgt.get("type") == "page" and "gemini.google.com" in url:
+                            return port, tgt
+                    if not fallback_port:
+                        fallback_port = port
+            except Exception:
+                continue
+        return fallback_port, None
+
+    def _open_tab_in_existing_browser(self, url: str = GEMINI_URL) -> tuple[bool, str]:
+        """Open a tab directly inside the user's already-logged-in browser window (no custom profile)."""
+        exe = find_chromium_browser()
+        if exe:
+            try:
+                subprocess.Popen([str(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True, exe.name
+            except OSError:
+                pass
+        try:
+            ok = webbrowser.open_new_tab(url)
+            return bool(ok), "browser default"
+        except Exception as exc:
+            return False, str(exc)
+
+    def _read_coordinator_account(self, coord_tab: dict[str, Any]) -> tuple[str, str, str]:
+        """Extract (target_url, slot_label, account_email) from an active Gemini Coordinator tab via CDP."""
+        tab_url = str(coord_tab.get("url") or "")
+        target_url, label = settings.extract_gemini_account_url(tab_url)
+        email = ""
+        ws_url = coord_tab.get("webSocketDebuggerUrl")
+        if ws_url:
+            try:
+                cdp = _LoopbackCDP(ws_url, timeout=4.0)
+                try:
+                    found = cdp.eval_js(
+                        """(() => {
+                            const els = Array.from(document.querySelectorAll('a[aria-label], button[aria-label]'));
+                            for (const el of els) {
+                                const al = el.getAttribute('aria-label') || '';
+                                const m = al.match(/[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}/);
+                                if (m && (al.toLowerCase().includes('google') || al.toLowerCase().includes('akun') || al.toLowerCase().includes('account'))) {
+                                    return m[0];
+                                }
+                            }
+                            return '';
+                        })()""",
+                        timeout=4.0,
+                    )
+                    if isinstance(found, str):
+                        email = found.strip()
+                finally:
+                    cdp.close()
+            except Exception:
+                pass
+        return target_url, label, email
+
+    def _resolve_target_url(
+        self,
+        cfg: settings.AppConfig,
+        *,
+        run_account_hint: str = "",
+        coord_tab: dict[str, Any] | None = None,
+    ) -> tuple[str, str, str]:
+        """Determine (worker_gemini_url, label, expected_email) so new tabs match the Coordinator's Google account."""
+        hint = (run_account_hint or cfg.swarm_account_hint or "").strip()
+        if hint:
+            target_url, label = settings.extract_gemini_account_url(hint)
+            expected_email = ""
+            if "@" in hint and not hint.lower().startswith(("http://", "https://")):
+                expected_email = hint
+            elif "authuser=" in target_url and "@" in urllib.parse.unquote(target_url):
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(target_url).query)
+                expected_email = (qs.get("authuser") or [""])[0]
+            elif coord_tab:
+                _, _, expected_email = self._read_coordinator_account(coord_tab)
+            return target_url, label, expected_email
+
+        if coord_tab:
+            return self._read_coordinator_account(coord_tab)
+
+        return GEMINI_URL, "default", ""
 
     def browser_info(self, cdp_port: int | None = None) -> dict[str, Any]:
         cfg = settings.load_config()
         port = cdp_port or cfg.swarm_cdp_port
         exe = find_chromium_browser()
+        found_port, gem_tab = self._find_existing_gemini_cdp(port)
+        if cfg.swarm_account_hint:
+            target_url, target_label = settings.extract_gemini_account_url(cfg.swarm_account_hint)
+        elif gem_tab:
+            target_url, target_label = settings.extract_gemini_account_url(str(gem_tab.get("url") or ""))
+        else:
+            target_url, target_label = GEMINI_URL, "default (/u/0)"
         return {
             "browser_found": bool(exe),
             "browser_name": exe.name if exe else "",
             "cdp_port": port,
             "cdp_alive": self._browser_cdp_alive(port),
+            "attached_cdp_port": found_port,
+            "attached_has_gemini": bool(gem_tab),
+            "target_url": target_url,
+            "target_label": target_label,
             "profile_dir": str(paths.browser_profile_dir()),
         }
 
-    def open_worker_browser(self, open_url: str = GEMINI_URL) -> dict[str, Any]:
+    def open_worker_browser(self, open_url: str = "") -> dict[str, Any]:
         cfg = settings.load_config()
+        if cfg.swarm_dispatch_mode == "reuse_window":
+            found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port)
+            target_url, target_label, _ = self._resolve_target_url(cfg, coord_tab=gem_tab)
+            url_to_open = open_url or target_url
+            if found_port and gem_tab:
+                self._emit("info", f"Terhubung ke jendela Gemini Koordinator aktif (CDP port {found_port}, akun {target_label}).")
+                return {"ok": True, "already_running": True, "mode": "reuse_window", "cdp_port": found_port, "target_url": url_to_open, "target_label": target_label}
+            ok, info = self._open_tab_in_existing_browser(url_to_open)
+            if ok:
+                self._emit("info", f"Tab Gemini dibuka di browser utama ({info}, {target_label}).")
+                return {"ok": True, "already_running": True, "mode": "reuse_window", "browser": info, "target_url": url_to_open, "target_label": target_label}
+            return {"ok": False, "error": f"Gagal membuka tab di browser utama: {info}"}
+
+        target_url, _ = settings.extract_gemini_account_url(cfg.swarm_account_hint)
+        url_to_open = open_url or target_url
         port = cfg.swarm_cdp_port
         if self._browser_cdp_alive(port):
-            self._emit("info", f"Browser worker sudah aktif di port CDP {port}.")
-            return {"ok": True, "already_running": True, "cdp_port": port}
+            self._emit("info", f"Browser worker CDP sudah aktif di port {port}.")
+            return {"ok": True, "already_running": True, "cdp_port": port, "target_url": url_to_open}
         exe = find_chromium_browser()
         if not exe:
             return {"ok": False, "error": "Chrome atau Microsoft Edge tidak ditemukan di komputer ini."}
@@ -273,7 +441,7 @@ class SwarmDispatcher:
             "--no-first-run",
             "--no-default-browser-check",
             "--new-window",
-            open_url,
+            url_to_open,
         ]
         try:
             self._browser_proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -283,7 +451,7 @@ class SwarmDispatcher:
         deadline = time.time() + 12.0
         while time.time() < deadline:
             if self._browser_cdp_alive(port):
-                self._emit("info", f"Browser worker ({exe.name}) aktif di port CDP {port}. Login Gemini sekali di jendela tersebut.")
+                self._emit("info", f"Browser worker ({exe.name}) aktif di port CDP {port}. Buka tab Koordinator & Worker di jendela ini agar cukup 1 login Google.")
                 return {"ok": True, "browser": exe.name, "cdp_port": port}
             time.sleep(0.35)
         return {"ok": False, "error": "Browser terbuka tetapi port CDP belum merespons. Tutup browser worker lalu coba lagi."}
@@ -310,7 +478,7 @@ class SwarmDispatcher:
             cfg = settings.load_config()
             with self._lock:
                 paused = self._paused or self._state == "blocked"
-            if paused or not cfg.swarm_enabled or cfg.swarm_dispatch_mode != "auto_delay":
+            if paused or not cfg.swarm_enabled or cfg.swarm_dispatch_mode not in ("reuse_window", "auto_delay"):
                 self._wake.wait(timeout=1.0)
                 self._wake.clear()
                 continue
@@ -381,8 +549,10 @@ class SwarmDispatcher:
             try:
                 if self._sender_fn:
                     status, note = self._sender_fn(fresh, cfg)
+                elif cfg.swarm_dispatch_mode == "reuse_window":
+                    status, note = self._send_via_existing_window(fresh, cfg)
                 else:
-                    status, note = self._send_via_gemini_cdp(fresh, cfg)
+                    status, note = self._send_via_gemini_cdp(fresh, cfg, port=cfg.swarm_cdp_port, allow_launch_profile=True)
             except Exception as exc:
                 status, note = "manual", f"Gagal kirim otomatis ({exc}). Gunakan tombol Salin Prompt."
 
@@ -408,15 +578,71 @@ class SwarmDispatcher:
         with urllib.request.urlopen(req, timeout=8) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    def _send_via_gemini_cdp(self, task: dict[str, Any], cfg: settings.AppConfig) -> tuple[str, str]:
-        port = cfg.swarm_cdp_port
+    def _send_via_existing_window(self, task: dict[str, Any], cfg: settings.AppConfig) -> tuple[str, str]:
+        """Reuse the already-logged-in Coordinator browser window and match its Google account slot."""
+        run = self.store.snapshot().get("active_run") or {}
+        run_hint = str(run.get("account_hint") or "") if run.get("id") == task.get("run_id") else ""
+        found_port, gem_tab = self._find_existing_gemini_cdp(cfg.swarm_cdp_port)
+        target_url, target_label, expected_email = self._resolve_target_url(
+            cfg,
+            run_account_hint=run_hint,
+            coord_tab=gem_tab,
+        )
+        if found_port and gem_tab:
+            # Attach directly into the exact browser window hosting the Gemini Coordinator tab
+            return self._send_via_gemini_cdp(
+                task,
+                cfg,
+                port=found_port,
+                allow_launch_profile=False,
+                target_url=target_url,
+                target_label=target_label,
+                expected_email=expected_email,
+            )
+
+        # Standard Chrome/Edge without CDP port: open a tab straight in the existing logged-in window
+        # targeting the matching /u/N/ or ?authuser= Google account slot and copy the prompt to clipboard.
+        prompt = task.get("full_prompt") or task.get("prompt") or ""
+        copied = copy_to_clipboard(prompt)
+        ok, info = self._open_tab_in_existing_browser(target_url)
+        if not ok:
+            return "manual", f"Gagal membuka tab di browser utama ({info}). Gunakan tombol Salin Prompt."
+        acct_note = f", akun {target_label}" if target_label and target_label != "default" else ""
+        if copied:
+            return (
+                "manual",
+                f"Tab dibuka di jendela browser utama ({info}{acct_note}, tanpa login ulang). Prompt {task['id']} sudah disalin ke clipboard; tekan Ctrl+V lalu Enter.",
+            )
+        return (
+            "manual",
+            f"Tab dibuka di jendela browser utama ({info}{acct_note}, tanpa login ulang). Klik Salin Prompt lalu tempel di tab tersebut.",
+        )
+
+    def _send_via_gemini_cdp(
+        self,
+        task: dict[str, Any],
+        cfg: settings.AppConfig,
+        *,
+        port: int | None = None,
+        allow_launch_profile: bool = True,
+        target_url: str = "",
+        target_label: str = "",
+        expected_email: str = "",
+    ) -> tuple[str, str]:
+        port = port or cfg.swarm_cdp_port
+        if not target_url:
+            run = self.store.snapshot().get("active_run") or {}
+            run_hint = str(run.get("account_hint") or "") if run.get("id") == task.get("run_id") else ""
+            target_url, target_label, expected_email = self._resolve_target_url(cfg, run_account_hint=run_hint)
         if not self._browser_cdp_alive(port):
-            res = self.open_worker_browser(GEMINI_URL)
+            if not allow_launch_profile:
+                return "manual", f"Port CDP {port} tidak merespons. Gunakan tombol Salin Prompt."
+            res = self.open_worker_browser(target_url)
             if not res.get("ok"):
                 return "manual", res.get("error") or "Browser worker belum aktif."
             time.sleep(2.5)
 
-        tab = self._open_new_tab(port, GEMINI_URL)
+        tab = self._open_new_tab(port, target_url)
         ws_url = tab.get("webSocketDebuggerUrl")
         if not ws_url:
             return "manual", "Tab terbuka tanpa webSocketDebuggerUrl."
@@ -425,7 +651,9 @@ class SwarmDispatcher:
         try:
             # Wait for Gemini chat input or detect login / anti-bot gate
             input_found = False
-            deadline = time.time() + 28.0
+            tried_authuser = False
+            account_verified = False
+            deadline = time.time() + 30.0
             while time.time() < deadline and not self._stop_evt.is_set():
                 probe = cdp.eval_js(
                     """(() => {
@@ -439,7 +667,16 @@ class SwarmDispatcher:
                         const needsLogin = href.includes('accounts.google.com')
                             || Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"]'));
                         const input = document.querySelector('rich-textarea div[contenteditable="true"], div[contenteditable="true"][role="textbox"], textarea');
-                        return { href, hasCaptcha, needsLogin, hasInput: Boolean(input) };
+                        let acctEmail = '';
+                        for (const el of document.querySelectorAll('a[aria-label], button[aria-label]')) {
+                            const al = el.getAttribute('aria-label') || '';
+                            const m = al.match(/[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}/);
+                            if (m && (al.toLowerCase().includes('google') || al.toLowerCase().includes('akun') || al.toLowerCase().includes('account'))) {
+                                acctEmail = m[0];
+                                break;
+                            }
+                        }
+                        return { href, hasCaptcha, needsLogin, hasInput: Boolean(input), acctEmail };
                     })()"""
                 ) or {}
                 if probe.get("hasCaptcha"):
@@ -447,6 +684,19 @@ class SwarmDispatcher:
                 if probe.get("needsLogin"):
                     return "blocked", "Browser worker belum login ke akun Google/Gemini. Silakan login dulu di jendela browser lalu klik Lanjutkan."
                 if probe.get("hasInput"):
+                    actual_email = str(probe.get("acctEmail") or "").strip().lower()
+                    if expected_email and actual_email and actual_email != expected_email.strip().lower():
+                        if not tried_authuser:
+                            tried_authuser = True
+                            q_email = urllib.parse.quote(expected_email.strip(), safe="")
+                            cdp.call("Page.navigate", {"url": f"https://gemini.google.com/app?authuser={q_email}"})
+                            time.sleep(2.2)
+                            continue
+                        return (
+                            "blocked",
+                            "Akun Google di tab worker tidak cocok dengan akun Koordinator. Ganti ke akun yang sama di tab tersebut lalu klik Lanjutkan.",
+                        )
+                    account_verified = bool(expected_email and actual_email and actual_email == expected_email.strip().lower())
                     input_found = True
                     break
                 time.sleep(0.8)
@@ -506,10 +756,16 @@ class SwarmDispatcher:
                 cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
                 cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
 
+            acct_tag = (
+                "akun cocok dengan koordinator"
+                if account_verified
+                else (target_label if target_label and target_label != "default" else "")
+            )
+            acct_suffix = f" ({acct_tag})" if acct_tag else ""
             note = (
-                f"Terkirim ke tab worker (chip {mention} terpilih)."
+                f"Terkirim ke tab worker{acct_suffix}, chip {mention} terpilih."
                 if picked
-                else f"Terkirim ke tab worker (cek manual apakah chip {mention} aktif)."
+                else f"Terkirim ke tab worker{acct_suffix}, cek manual apakah chip {mention} aktif."
             )
             return "sent", note
         finally:

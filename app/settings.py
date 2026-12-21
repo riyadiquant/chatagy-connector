@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import time
+import urllib.parse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from app import paths
 
 VALID_ACCESS = ("sandbox", "full")
 VALID_TUNNELS = ("tailscale", "cloudflare_token", "custom")
-VALID_SWARM_MODES = ("auto_delay", "manual")
+VALID_SWARM_MODES = ("reuse_window", "auto_delay", "manual")
 _SUBDOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
 
 _lock = threading.Lock()
@@ -31,6 +32,55 @@ def normalize_subdomain(raw: str) -> str:
 
 def valid_subdomain(raw: str) -> bool:
     return bool(_SUBDOMAIN_RE.fullmatch((raw or "").strip().lower()))
+
+
+_GEMINI_U_RE = re.compile(r"/u/(\d+)(?:/|$)", re.I)
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def extract_gemini_account_url(raw: str) -> tuple[str, str]:
+    """Resolve a user-supplied account slot, email, or Gemini URL to (worker_url, short_label).
+
+    Examples:
+      "" -> ("https://gemini.google.com/app", "auto")
+      "1" or "u/1" -> ("https://gemini.google.com/u/1/app", "/u/1")
+      "https://gemini.google.com/u/2/app/xyz" -> ("https://gemini.google.com/u/2/app", "/u/2")
+      "https://gemini.google.com/app?authuser=2" -> ("https://gemini.google.com/u/2/app", "/u/2")
+      "name@example.com" -> ("https://gemini.google.com/app?authuser=name%40example.com", "akun email")
+    """
+    val = (raw or "").strip()
+    if not val:
+        return "https://gemini.google.com/app", "auto"
+
+    # Bare slot index like "0", "1", "2" or "u/1" or "/u/1/"
+    slot_match = re.fullmatch(r"/?(?:u/)?(\d)/?", val, re.I)
+    if slot_match:
+        idx = slot_match.group(1)
+        return f"https://gemini.google.com/u/{idx}/app", f"/u/{idx}"
+
+    # Bare email address -> Google authuser query selects that exact signed-in account
+    if _EMAIL_RE.fullmatch(val):
+        q = urllib.parse.quote(val, safe="")
+        return f"https://gemini.google.com/app?authuser={q}", f"authuser={val}"
+
+    # Full URL (e.g. pasted directly from the Gemini Coordinator tab)
+    if val.lower().startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(val)
+        m = _GEMINI_U_RE.search(parsed.path or "")
+        if m:
+            idx = m.group(1)
+            return f"https://gemini.google.com/u/{idx}/app", f"/u/{idx}"
+        qs = urllib.parse.parse_qs(parsed.query or "")
+        authuser = (qs.get("authuser") or [""])[0].strip()
+        if authuser:
+            if authuser.isdigit():
+                return f"https://gemini.google.com/u/{authuser}/app", f"/u/{authuser}"
+            q = urllib.parse.quote(authuser, safe="")
+            return f"https://gemini.google.com/app?authuser={q}", f"authuser={authuser}"
+        if "gemini.google.com" in (parsed.netloc or "").lower():
+            return "https://gemini.google.com/u/0/app", "/u/0"
+
+    return "https://gemini.google.com/app", "auto"
 
 
 def domain_lock_path() -> Path:
@@ -102,10 +152,11 @@ class AppConfig:
     auto_start_server: bool = False
     minimize_to_tray: bool = True
     swarm_enabled: bool = True
-    swarm_dispatch_mode: str = "auto_delay"
+    swarm_dispatch_mode: str = "reuse_window"
     swarm_delay_sec: int = 12
     swarm_max_workers: int = 3
     swarm_cdp_port: int = 9225
+    swarm_account_hint: str = ""
     extra_hidden: list[str] = field(default_factory=list)
 
     def sanitized(self) -> "AppConfig":
@@ -116,12 +167,13 @@ class AppConfig:
         if self.tunnel_mode not in VALID_TUNNELS:
             self.tunnel_mode = "tailscale"
         if self.swarm_dispatch_mode not in VALID_SWARM_MODES:
-            self.swarm_dispatch_mode = "auto_delay"
+            self.swarm_dispatch_mode = "reuse_window"
         self.port = max(1024, min(65535, int(self.port or 8791)))
         self.swarm_enabled = bool(self.swarm_enabled)
         self.swarm_delay_sec = max(3, min(180, int(self.swarm_delay_sec or 12)))
         self.swarm_max_workers = max(1, min(6, int(self.swarm_max_workers or 3)))
         self.swarm_cdp_port = max(1024, min(65535, int(self.swarm_cdp_port or 9225)))
+        self.swarm_account_hint = (self.swarm_account_hint or "").strip()[:200]
         self.desired_subdomain = normalize_subdomain(self.desired_subdomain) if self.desired_subdomain else ""
         self.connector_name = " ".join((self.connector_name or "chatagy").strip().lstrip("@").split())[:60] or "chatagy"
         self.custom_public_url = (self.custom_public_url or "").strip().rstrip("/")

@@ -133,6 +133,7 @@ class AppController:
                 "swarm_delay_sec": cfg.swarm_delay_sec,
                 "swarm_max_workers": cfg.swarm_max_workers,
                 "swarm_cdp_port": cfg.swarm_cdp_port,
+                "swarm_account_hint": cfg.swarm_account_hint,
             },
             "server": {
                 "running": srv_running,

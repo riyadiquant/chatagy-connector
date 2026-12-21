@@ -78,9 +78,15 @@ flowchart LR
 
 Swarm Worker memungkinkan satu jendela chat Gemini Web bertindak sebagai **koordinator**, sementara tugas dibagi ke beberapa tab worker Gemini Web secara **berurutan dengan jeda** (tidak dikirim serentak).
 
-1. Buka tab **Swarm Worker** dan atur **Mode Pengiriman** (`auto_delay` atau `manual`), **Jeda Antar Worker** (default `12` detik), dan **Maksimal Worker Aktif** (default `3`).
-2. Untuk mode `auto_delay`, klik **Buka Browser Worker** lalu login ke Gemini Web satu kali. Profil browser disimpan terpisah di `data\browser-profile\` dan dilindungi dari akses MCP.
-3. Dari jendela Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan `swarm_dispatch`. Aplikasi mengirim tugas satu per satu sambil menampilkan hitung mundur jeda, dan berhenti otomatis bila menemukan halaman login atau verifikasi manusia/CAPTCHA.
+1. Buka tab **Swarm Worker** dan atur **Mode Pengiriman**:
+   - **`reuse_window` (default):** memakai **jendela browser utama yang sudah login Gemini** (tanpa login Google ulang). Jika browser Koordinator sudah berjalan dengan port CDP aktif, tab worker dibuka di jendela yang sama dan prompt dikirim otomatis; jika berjalan normal tanpa CDP, tab baru dibuka di browser utama dan prompt langsung disalin ke clipboard (tinggal `Ctrl+V` lalu `Enter`).
+   - **`auto_delay`:** memakai profil Chrome/Edge CDP terpisah (`data\browser-profile\`, dilindungi dari akses MCP) untuk auto-kirim penuh. Buka tab Koordinator juga di jendela ini agar cukup 1 login Google.
+   - **`manual`:** hanya mengantrekan tugas di `data\swarm\board.json` tanpa membuka browser.
+2. Atur **Akun Google / URL Tab Koordinator** jika Anda login banyak akun Google di browser yang sama:
+   - Kosongkan untuk deteksi otomatis melalui CDP (aplikasi membaca slot `/u/<N>/` dan email aktif dari tab Koordinator lalu memverifikasinya di tab worker baru).
+   - Atau tempel URL tab Gemini Koordinator (misalnya `https://gemini.google.com/u/1/app`), ketik angka slot (`0`, `1`, `2`), atau email Google Anda agar setiap tab worker baru selalu dibuka dengan akun yang sama.
+3. Atur **Jeda Antar Worker** (default `12` detik, rentang `3` sampai `180` detik) dan **Maksimal Worker Aktif** (default `3`).
+4. Dari jendela Koordinator, panggil konektor dan minta ia membagi pekerjaan dengan `swarm_dispatch`. Aplikasi memproses tugas satu per satu sambil menampilkan hitung mundur jeda, dan berhenti otomatis bila menemukan halaman login, akun tidak cocok, atau verifikasi manusia/CAPTCHA.
 4. Jika selector UI Gemini berubah, setiap kartu tugas menyediakan tombol **Salin Prompt** agar tetap bisa dijalankan secara manual tanpa mengganggu server MCP.
 
 ## Daftar MCP Tools (14 Tool)

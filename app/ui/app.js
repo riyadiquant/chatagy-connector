@@ -247,8 +247,18 @@
     const [label, kind] = stateMap[st] || ["Siap", "idle"];
     setChip($("swarm-disp-chip"), label, kind);
 
-    if (browser.cdp_alive) {
-      setChip($("swarm-browser-chip"), `Browser Aktif (${browser.browser_name || "CDP"})`, "ok");
+    if (cfg.swarm_dispatch_mode === "auto_delay") {
+      $("btn-swarm-browser").textContent = "Buka Browser CDP Terpisah";
+    } else {
+      $("btn-swarm-browser").textContent = "Buka Tab Gemini (Utama)";
+    }
+
+    if (browser.attached_has_gemini && browser.attached_cdp_port) {
+      setChip($("swarm-browser-chip"), `Terhubung CDP (${browser.attached_cdp_port})`, "ok");
+    } else if (cfg.swarm_dispatch_mode === "auto_delay" && browser.cdp_alive) {
+      setChip($("swarm-browser-chip"), `CDP Aktif (${browser.browser_name || browser.cdp_port})`, "ok");
+    } else if (cfg.swarm_dispatch_mode === "reuse_window" && browser.browser_found) {
+      setChip($("swarm-browser-chip"), `Browser Utama (${browser.browser_name})`, "ok");
     } else if (browser.browser_found) {
       setChip($("swarm-browser-chip"), `Browser Siap (${browser.browser_name})`, "idle");
     } else {
@@ -259,8 +269,10 @@
       $("swarm-disp-desc").textContent = disp.message;
     } else if (cfg.swarm_dispatch_mode === "manual") {
       $("swarm-disp-desc").textContent = "Mode manual aktif. Gunakan tombol Salin Prompt pada tiap tugas untuk dikirim ke tab Gemini Worker.";
+    } else if (cfg.swarm_dispatch_mode === "auto_delay") {
+      $("swarm-disp-desc").textContent = `Mode CDP terpisah: 1 tugas setiap ${cfg.swarm_delay_sec} detik (maks ${cfg.swarm_max_workers} worker). Buka tab Koordinator di jendela ini juga agar cukup 1 login.`;
     } else {
-      $("swarm-disp-desc").textContent = `Pengiriman berjeda aktif: 1 tugas setiap ${cfg.swarm_delay_sec} detik (maks ${cfg.swarm_max_workers} worker aktif).`;
+      $("swarm-disp-desc").textContent = `Mode browser utama (tanpa login ulang): 1 tab setiap ${cfg.swarm_delay_sec} detik (maks ${cfg.swarm_max_workers} worker).`;
     }
 
     const activeRun = sw.active_run;
@@ -271,13 +283,17 @@
     $("btn-swarm-cancel").hidden = !hasActiveRun;
 
     if (!swarmCfgDirty) {
-      $("swarm-mode").value = cfg.swarm_dispatch_mode || "auto_delay";
+      $("swarm-mode").value = cfg.swarm_dispatch_mode || "reuse_window";
       $("swarm-delay-sec").value = cfg.swarm_delay_sec || 12;
       $("swarm-max-workers").value = cfg.swarm_max_workers || 3;
+      $("swarm-account-hint").value = cfg.swarm_account_hint || "";
     }
+    updateSwarmAccountPreview(browser);
 
-    if (browser.profile_dir) {
-      $("swarm-browser-note").textContent = `Profil login browser worker tersimpan terpisah di ${browser.profile_dir} (terlindungi dari akses MCP).`;
+    if (cfg.swarm_dispatch_mode === "auto_delay") {
+      $("swarm-browser-note").textContent = `Mode profil CDP terpisah memakai ${browser.profile_dir || "data\\browser-profile\\"}. Buka tab Koordinator juga di jendela Browser Worker ini supaya Koordinator dan semua Worker memakai 1 login Google yang sama.`;
+    } else {
+      $("swarm-browser-note").textContent = "Mode default memakai jendela browser utama yang sudah login Gemini (tanpa login Google ulang). Jika port CDP aktif terdeteksi pada jendela Koordinator, prompt langsung dikirim otomatis; jika Chrome/Edge berjalan normal tanpa CDP, tab baru dibuka di jendela utama dan prompt otomatis disalin ke clipboard (Ctrl+V lalu Enter).";
     }
 
     if (activeRun) {
@@ -381,6 +397,27 @@
         msgBox.appendChild(row);
       }
     }
+  }
+
+  function updateSwarmAccountPreview(browserObj) {
+    const raw = ($("swarm-account-hint").value || "").trim();
+    const b = browserObj || state?.swarm_dispatcher?.browser || {};
+    let out = b.target_url || "https://gemini.google.com/app";
+    if (raw) {
+      const slotMatch = raw.match(/^\/?(?:u\/)?(\d)\/?$/i);
+      if (slotMatch) {
+        out = `https://gemini.google.com/u/${slotMatch[1]}/app`;
+      } else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) {
+        out = `https://gemini.google.com/app?authuser=${encodeURIComponent(raw)}`;
+      } else if (/^https?:\/\//i.test(raw)) {
+        const um = raw.match(/\/u\/(\d+)(?:\/|$)/i);
+        const am = raw.match(/[?&]authuser=([^&#]+)/i);
+        if (um) out = `https://gemini.google.com/u/${um[1]}/app`;
+        else if (am) out = /^\d+$/.test(decodeURIComponent(am[1])) ? `https://gemini.google.com/u/${decodeURIComponent(am[1])}/app` : `https://gemini.google.com/app?authuser=${am[1]}`;
+        else if (raw.toLowerCase().includes("gemini.google.com")) out = "https://gemini.google.com/u/0/app";
+      }
+    }
+    $("swarm-account-preview").textContent = out;
   }
 
   function renderTools(tools) {
@@ -618,12 +655,14 @@
 
     // Swarm controls
     $("swarm-config-form").addEventListener("input", () => { swarmCfgDirty = true; });
+    $("swarm-account-hint").addEventListener("input", () => updateSwarmAccountPreview());
     $("swarm-config-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const res = await api()?.save_settings({
         swarm_dispatch_mode: $("swarm-mode").value,
         swarm_delay_sec: parseInt($("swarm-delay-sec").value, 10) || 12,
         swarm_max_workers: parseInt($("swarm-max-workers").value, 10) || 3,
+        swarm_account_hint: $("swarm-account-hint").value.trim(),
       });
       if (res?.ok) {
         swarmCfgDirty = false;
@@ -635,11 +674,19 @@
     });
 
     $("btn-swarm-browser").addEventListener("click", async () => {
-      showToast("Membuka browser worker khusus...", "info");
+      const mode = $("swarm-mode").value || "reuse_window";
+      showToast(mode === "auto_delay" ? "Membuka browser CDP terpisah..." : "Membuka tab Gemini di browser utama...", "info");
       const res = await api()?.swarm_open_browser();
       if (res?.state) renderState(res.state);
-      if (res?.ok) showToast(res.already_running ? "Browser worker sudah aktif." : "Browser worker siap. Silakan login Gemini sekali di jendela tersebut.", "ok");
-      else showToast(res?.error || "Gagal membuka browser worker.", "err");
+      if (res?.ok) {
+        if (mode === "auto_delay") {
+          showToast(res.already_running ? "Browser CDP sudah aktif." : "Browser CDP siap. Buka tab Koordinator & Worker di jendela ini agar cukup 1 login.", "ok");
+        } else {
+          showToast(res.cdp_port ? `Terhubung ke jendela Koordinator (CDP ${res.cdp_port}).` : "Tab Gemini dibuka di jendela browser utama yang sudah login.", "ok");
+        }
+      } else {
+        showToast(res?.error || "Gagal membuka browser.", "err");
+      }
     });
 
     $("btn-swarm-pause").addEventListener("click", async () => {

@@ -289,7 +289,7 @@
             <p class="subtitle">Koordinator membagi tugas lewat MCP, lalu aplikasi mengirimkannya satu per satu ke tab worker Gemini Web dengan jeda aman.</p>
           </div>
           <div class="header-actions">
-            <button type="button" class="btn btn-secondary" id="btn-swarm-browser">Buka Browser Worker</button>
+            <button type="button" class="btn btn-secondary" id="btn-swarm-browser">Buka Tab Gemini</button>
           </div>
         </header>
 
@@ -325,7 +325,8 @@
             <div class="field">
               <label for="swarm-mode">Mode Pengiriman</label>
               <select id="swarm-mode">
-                <option value="auto_delay">Otomatis Berjeda (Tab Gemini Web satu per satu)</option>
+                <option value="reuse_window">Jendela Browser Utama (Sudah Login, Tab + Clipboard / Auto CDP)</option>
+                <option value="auto_delay">Profil CDP Terpisah (Auto-kirim penuh, login sekali)</option>
                 <option value="manual">Manual (Antre di Swarm Board saja)</option>
               </select>
             </div>
@@ -337,8 +338,13 @@
               <label for="swarm-max-workers">Maksimal Worker Aktif</label>
               <input id="swarm-max-workers" type="number" min="1" max="6" value="3">
             </div>
+            <div class="field field-full">
+              <label for="swarm-account-hint">Akun Google / URL Tab Koordinator (Multi-Akun)</label>
+              <input id="swarm-account-hint" type="text" class="mono" maxlength="200" placeholder="Kosong = deteksi otomatis via CDP. Atau isi: 0 / 1 / 2, URL tab Gemini Koordinator (/u/1/app), atau email Google.">
+              <p class="helper-text">Target tab worker baru: <strong class="mono" id="swarm-account-preview">https://gemini.google.com/app</strong></p>
+            </div>
           </div>
-          <p class="helper-text space-top-sm" id="swarm-browser-note">Profil browser worker disimpan terpisah di data\browser-profile\ agar login Gemini tersimpan dan terlindungi dari akses MCP.</p>
+          <p class="helper-text space-top-sm" id="swarm-browser-note">Default memakai jendela browser utama yang sudah login Gemini (tanpa login Google ulang). Jika port CDP aktif terdeteksi, prompt dikirim otomatis ke tab baru di jendela tersebut; jika tidak, tab baru dibuka di browser utama dan prompt otomatis disalin ke clipboard.</p>
         </form>
 
         <section class="panel" aria-labelledby="heading-swarm-tasks">
