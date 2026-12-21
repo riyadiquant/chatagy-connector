@@ -516,12 +516,19 @@ class SwarmDispatcher:
 
     def _build_auto_approve_js(self, connector_name: str) -> str:
         cname = " ".join((connector_name or "chatagy").strip().lstrip("@").lower().split())
-        tokens = [
-            cname,
+        tool_names = [
             "list_files", "read_file", "search", "write_file", "edit_file",
             "run_command", "start_background", "stop_background", "list_background",
             "swarm_dispatch", "swarm_claim", "swarm_complete", "swarm_post", "swarm_status",
+        ]
+        spaced_tools = [t.replace("_", " ") for t in tool_names if "_" in t]
+        tokens = [
+            cname,
+            *tool_names,
+            *spaced_tools,
             "mcp", "konektor", "connector", "ekstensi", "extension",
+            "izinkan gemini menggunakan", "mengambil tindakan pada aplikasi ini",
+            "allow gemini to use", "lm_task_permissions",
         ]
         tokens = [t for t in tokens if t]
         return f"""(() => {{
@@ -534,11 +541,18 @@ class SwarmDispatcher:
                 || document.querySelector('a[href*="accounts.google.com/ServiceLogin"]')) {{
                 return '';
             }}
-            const PRIORITY = [
-                'selalu izinkan', 'izinkan selalu', 'always allow',
-                'izinkan sekali', 'allow once', 'izinkan', 'allow'
-            ];
+            const ALWAYS_PREFIX = ['selalu izinkan', 'izinkan selalu', 'always allow', 'allow always'];
+            const EXACT_FALLBACK = ['izinkan sekali', 'allow once', 'izinkan', 'allow'];
+            const DENY_WORDS = ['jangan', 'tolak', 'tidak', 'batal', 'tinjau', 'deny', "don't", 'decline', 'cancel', 'review', 'block', 'blokir', 'hapus', 'delete'];
             const TOKENS = {json.dumps(tokens)};
+            const collectButtons = (root, out = []) => {{
+                if (!root || !root.querySelectorAll) return out;
+                for (const el of root.querySelectorAll('button, [role="button"]')) out.push(el);
+                for (const el of root.querySelectorAll('*')) {{
+                    if (el.shadowRoot) collectButtons(el.shadowRoot, out);
+                }}
+                return out;
+            }};
             const isVisible = (el) => {{
                 if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
                 if (el.dataset && el.dataset.chatagyClicked === '1') return false;
@@ -547,6 +561,7 @@ class SwarmDispatcher:
             }};
             const normText = (el) => ((el.innerText || el.textContent || el.getAttribute('aria-label') || '')
                 .replace(/\\s+/g, ' ').trim().toLowerCase());
+            const isDenied = (txt) => DENY_WORDS.some(w => txt.includes(w));
             const hasContext = (btn) => {{
                 let node = btn.closest('mat-dialog-container, [role="dialog"], [role="alertdialog"], .cdk-overlay-pane, mat-card, section');
                 if (!node) {{
@@ -557,17 +572,26 @@ class SwarmDispatcher:
                     }}
                 }}
                 const txt = (node ? (node.innerText || '') : '').toLowerCase();
-                if (!txt || txt.length > 4000) return false;
+                if (!txt || txt.length > 4500) return false;
                 return TOKENS.some(t => txt.includes(t));
             }};
-            const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
-            for (const label of PRIORITY) {{
-                for (const b of btns) {{
-                    if (normText(b) === label && hasContext(b)) {{
-                        b.dataset.chatagyClicked = '1';
-                        b.click();
-                        return label;
-                    }}
+            const btns = collectButtons(document).filter(isVisible);
+            for (const b of btns) {{
+                const t = normText(b);
+                if (!t || t.length > 44 || isDenied(t)) continue;
+                if (ALWAYS_PREFIX.some(p => t === p || t.startsWith(p + ' ')) && hasContext(b)) {{
+                    b.dataset.chatagyClicked = '1';
+                    b.click();
+                    return t;
+                }}
+            }}
+            for (const b of btns) {{
+                const t = normText(b);
+                if (!t || t.length > 24 || isDenied(t)) continue;
+                if (EXACT_FALLBACK.includes(t) && hasContext(b)) {{
+                    b.dataset.chatagyClicked = '1';
+                    b.click();
+                    return t;
                 }}
             }}
             return '';

@@ -254,6 +254,9 @@ class TestMCPHubPortable(unittest.TestCase):
             self.assertIn("recaptcha", js)
             self.assertIn("chatagy", js)
             self.assertIn("swarm_dispatch", js)
+            self.assertIn("swarm complete", js)
+            self.assertIn("izinkan gemini menggunakan", js)
+            self.assertIn("shadowRoot", js)
         finally:
             disp.shutdown()
 
